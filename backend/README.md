@@ -102,6 +102,24 @@ The account is created active with the `admin` and `customer` roles in one commi
 email is refused without changing data, and a password outside the 12-128 character policy is
 rejected before anything is written.
 
+### Changing an administrator in a SQLite development database
+
+`app.cli` goes through the application settings, and those settings only accept a PostgreSQL URL
+(ADR-0002). For a local SQLite file, use the operator script instead:
+
+```powershell
+.\.venv\Scripts\python.exe scripts\set_admin_credentials.py `
+  --database beautybook.db `
+  --email motahareborna@gmail.com `
+  --full-name Motahare
+```
+
+It validates the new email, name, and password with the same domain rules as the application,
+stores a fresh Argon2id hash, revokes that account's active sessions, and verifies the new
+password against the stored hash before committing. Pass `--current-email` when the database has
+more than one administrator and `--keep-sessions` to leave existing sessions signed in. The
+password is read from the terminal, or from standard input when piped.
+
 Verify:
 
 ```powershell
