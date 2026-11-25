@@ -123,13 +123,15 @@ onMounted(load)
             </thead>
             <tbody>
               <tr v-for="user in users" :key="user.id">
-                <td>{{ user.full_name }}</td>
-                <td dir="ltr" class="email">{{ user.email }}</td>
-                <td>{{ roleLabels(user.roles) }}</td>
-                <td>
+                <td data-label="نام">{{ user.full_name }}</td>
+                <td data-label="ایمیل">
+                  <span dir="ltr" class="email">{{ user.email }}</span>
+                </td>
+                <td data-label="نقش‌ها">{{ roleLabels(user.roles) }}</td>
+                <td data-label="وضعیت">
                   <span class="badge">{{ statusLabel(user.status) }}</span>
                 </td>
-                <td>{{ formatDate(user.created_at) }}</td>
+                <td data-label="تاریخ عضویت">{{ formatDate(user.created_at) }}</td>
               </tr>
             </tbody>
           </table>
@@ -252,16 +254,17 @@ table {
 
 th,
 td {
-  padding: var(--space-3);
+  padding: var(--space-2) var(--space-3);
   border-bottom: 1px solid var(--color-border);
   text-align: start;
-  white-space: nowrap;
+  vertical-align: top;
 }
 
 th {
   color: var(--color-text-muted);
   font-size: var(--text-xs);
   font-weight: 700;
+  white-space: nowrap;
 }
 
 tbody tr:last-child td {
@@ -269,7 +272,9 @@ tbody tr:last-child td {
 }
 
 .email {
+  display: inline-block;
   font-family: ui-monospace, 'Cascadia Code', monospace;
+  white-space: nowrap;
 }
 
 .badge {
@@ -285,6 +290,46 @@ tbody tr:last-child td {
   display: flex;
   justify-content: center;
   margin-top: var(--space-4);
+}
+
+/* On narrow screens the five columns become one stacked card per account. */
+@media (max-width: 640px) {
+  thead {
+    display: none;
+  }
+
+  table,
+  tbody,
+  tr,
+  td {
+    display: block;
+    width: 100%;
+  }
+
+  tr {
+    padding-block: var(--space-3);
+    border-bottom: 1px solid var(--color-border);
+  }
+
+  tbody tr:last-child {
+    border-bottom: 0;
+  }
+
+  td {
+    padding: 0.2rem 0;
+    border-bottom: 0;
+  }
+
+  td::before {
+    content: attr(data-label) ": ";
+    color: var(--color-text-muted);
+    font-size: var(--text-xs);
+  }
+
+  .email {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
 }
 
 .visually-hidden {
