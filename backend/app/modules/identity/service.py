@@ -223,10 +223,20 @@ def revoke_session(
 
 
 def _is_duplicate_email(error: IntegrityError) -> bool:
-    """Tell an email collision apart from other integrity failures."""
+    """Tell an email collision apart from other integrity failures.
+
+    psycopg exposes the violated constraint name on ``orig.diag``. SQLite only reports the
+    table and column in the exception message, so the message is used as a fallback rather than
+    turning a duplicate registration into a 500 on SQLite.
+    """
 
     diag = getattr(error.orig, "diag", None)
-    return getattr(diag, "constraint_name", None) == "uq_users_email"
+    constraint_name = getattr(diag, "constraint_name", None)
+    if constraint_name is not None:
+        return constraint_name == "uq_users_email"
+
+    message = str(error.orig).lower()
+    return "users.email" in message and ("unique" in message or "duplicate" in message)
 
 
 def register_customer(

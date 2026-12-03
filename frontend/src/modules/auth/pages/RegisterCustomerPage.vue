@@ -217,6 +217,7 @@ async function submit(): Promise<void> {
           type="email"
           dir="ltr"
           autocomplete="email"
+          placeholder="ایمیل خود را وارد کنید"
           :error="errors.email"
           required
         />
@@ -228,6 +229,7 @@ async function submit(): Promise<void> {
           type="password"
           dir="ltr"
           autocomplete="new-password"
+          placeholder="یک رمز عبور قوی بسازید"
           hint="حداقل ۱۲ کاراکتر. استفاده از عدد و نماد آزاد است."
           :error="errors.password"
           required
@@ -240,6 +242,7 @@ async function submit(): Promise<void> {
           type="password"
           dir="ltr"
           autocomplete="new-password"
+          placeholder="رمز عبور را دوباره وارد کنید"
           :error="errors.confirm_password"
           required
         />

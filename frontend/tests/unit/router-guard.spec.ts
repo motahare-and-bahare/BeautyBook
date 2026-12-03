@@ -47,6 +47,15 @@ describe('admin route guard', () => {
     expect(route.meta.roles).toEqual(['admin'])
   })
 
+  it('gives the administrator dashboard an admin-only route and its own tab title', () => {
+    const route = router.resolve('/admin')
+
+    expect(route.name).toBe('admin-dashboard')
+    expect(route.meta.requiresAuth).toBe(true)
+    expect(route.meta.roles).toEqual(['admin'])
+    expect(route.meta.title).toBe('داشبورد | بیوتی‌بوک')
+  })
+
   it('lets an administrator open the user list', async () => {
     meMock.mockResolvedValue(ADMIN)
 

@@ -108,7 +108,16 @@ def test_active_login_returns_a_user_and_a_new_session(
     assert body["full_name"] == "Login User"
     assert body["roles"] == ["customer"]
     assert body["status"] == "active"
-    assert set(body) == {"id", "full_name", "email", "roles", "status", "created_at"}
+    assert set(body) == {
+        "id",
+        "full_name",
+        "email",
+        "phone",
+        "roles",
+        "status",
+        "created_at",
+    }
+    assert body["phone"] is None
 
     assert PASSWORD not in response.text
     assert user.password_hash not in response.text

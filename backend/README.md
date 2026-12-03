@@ -49,7 +49,8 @@ modules/<module>/
 - Services own transactions and authorization.
 - Domain code imports no FastAPI or SQLAlchemy.
 - Modules do not import another module's ORM models.
-- PostgreSQL is the main database; SQLite is only for lightweight tests.
+- PostgreSQL is the production database; SQLite is supported for a local single-operator setup
+  and for tests (ADR-0011).
 - Every schema change uses Alembic.
 - Every protected endpoint has a negative authorization test.
 - Never return ORM objects directly.
@@ -66,6 +67,24 @@ Copy-Item ..\.env.example ..\.env   # then replace the placeholders
 ```
 
 On macOS or Linux use `source .venv/bin/activate` and `pip install -e ".[dev]"`.
+
+### Using SQLite instead of PostgreSQL
+
+A single-file SQLite database is supported for local development (ADR-0011). Put one of these in
+`../.env` instead of the PostgreSQL URL:
+
+```dotenv
+# macOS or Linux
+DATABASE_URL=sqlite+pysqlite:///./beautybook.db
+# Windows
+# DATABASE_URL=sqlite+pysqlite:///C:/path/to/beautybook.db
+```
+
+Relative paths resolve against the folder you run the command from, so run the commands below
+from `backend/`. The same migrations and the same `create-admin` command work; the engine enables
+foreign keys, reads timestamps back as UTC, and accepts FastAPI's worker threads. SQLite does not
+provide the booking concurrency and exclusion-constraint guarantees, so those tests still need
+PostgreSQL.
 
 Apply the database migration (uses `DATABASE_URL` from `../.env`):
 
@@ -100,12 +119,13 @@ printf '%s\n' 'a-long-password-of-at-least-12-characters' \
 
 The account is created active with the `admin` and `customer` roles in one commit. A duplicate
 email is refused without changing data, and a password outside the 12-128 character policy is
-rejected before anything is written.
+rejected before anything is written. The command uses `DATABASE_URL`, so it works against both
+PostgreSQL and SQLite.
 
 ### Changing an administrator in a SQLite development database
 
-`app.cli` goes through the application settings, and those settings only accept a PostgreSQL URL
-(ADR-0002). For a local SQLite file, use the operator script instead:
+To change an account that already exists, use the operator script. It talks to the SQLite file
+directly, so it also works when the application settings are not configured:
 
 ```powershell
 .\.venv\Scripts\python.exe scripts\set_admin_credentials.py `

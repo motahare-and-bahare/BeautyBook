@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { RouterLink } from 'vue-router'
 
+import AdminLayout from '@/modules/admin/components/AdminLayout.vue'
 import { roleLabels, statusLabel } from '@/modules/auth/labels'
 import { adminApi, DEFAULT_PAGE_SIZE, type AdminUser } from '@/services/api/admin'
 import { ApiError } from '@/services/api/client'
@@ -13,6 +13,11 @@ const loadingMore = ref(false)
 const failed = ref(false)
 const errorText = ref('')
 const loaded = ref(false)
+const exporting = ref(false)
+const exportError = ref('')
+
+/** The server caps a page at 100, so the export walks the cursor with that page size. */
+const EXPORT_PAGE_SIZE = 100
 
 const isEmpty = computed(() => loaded.value && users.value.length === 0)
 
@@ -55,6 +60,72 @@ async function load(): Promise<void> {
   }
 }
 
+function csvCell(value: string): string {
+  return `"${value.replaceAll('"', '""')}"`
+}
+
+/** Fetch every page, so the file is not limited to the rows already on screen. */
+async function collectAllUsers(): Promise<AdminUser[]> {
+  const collected: AdminUser[] = []
+  let cursor: string | null = null
+  do {
+    const page: Awaited<ReturnType<typeof adminApi.listUsers>> = await adminApi.listUsers({
+      limit: EXPORT_PAGE_SIZE,
+      cursor,
+    })
+    collected.push(...page.items)
+    cursor = page.next_cursor
+  } while (cursor)
+  return collected
+}
+
+function downloadCsv(rows: AdminUser[]): void {
+  const header = ['نام', 'ایمیل', 'شماره تماس', 'نقش‌ها', 'وضعیت', 'تاریخ عضویت']
+  const lines = [header.map(csvCell).join(',')]
+  for (const user of rows) {
+    lines.push(
+      [
+        user.full_name,
+        user.email,
+        user.phone ?? '',
+        roleLabels(user.roles),
+        statusLabel(user.status),
+        user.created_at,
+      ]
+        .map(csvCell)
+        .join(','),
+    )
+  }
+
+  // The UTF-8 BOM keeps Persian headers readable when Excel opens the file.
+  const blob = new Blob([`\uFEFF${lines.join('\r\n')}\r\n`], {
+    type: 'text/csv;charset=utf-8',
+  })
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = `beautybook-users-${new Date().toISOString().slice(0, 10)}.csv`
+  document.body.append(link)
+  link.click()
+  link.remove()
+  URL.revokeObjectURL(url)
+}
+
+async function exportCsv(): Promise<void> {
+  if (exporting.value) {
+    return
+  }
+  exporting.value = true
+  exportError.value = ''
+  try {
+    downloadCsv(await collectAllUsers())
+  } catch (error) {
+    exportError.value = errorMessage(error)
+  } finally {
+    exporting.value = false
+  }
+}
+
 async function loadMore(): Promise<void> {
   if (!nextCursor.value || loadingMore.value) {
     return
@@ -80,16 +151,11 @@ onMounted(load)
 </script>
 
 <template>
-  <main class="admin-page">
-    <header class="admin-header">
-      <RouterLink class="brand" to="/">BeautyBook</RouterLink>
-      <p class="eyebrow">پنل مدیریت</p>
-      <h1>کاربران</h1>
-      <p class="subtitle">
-        همهٔ حساب‌های ثبت‌شده، همراه با نقش‌ها و وضعیتشان. این صفحه فقط برای کاربران با نقش مدیر
-        در دسترس است.
-      </p>
-    </header>
+  <AdminLayout
+    eyebrow="پنل مدیریت"
+    title="مدیریت کاربران"
+    subtitle="همهٔ حساب‌های ثبت‌شده، همراه با نقش‌ها و وضعیتشان. این صفحه فقط برای کاربران با نقش مدیر در دسترس است."
+  >
 
     <section class="card" aria-live="polite">
       <div v-if="loading" class="state" role="status">
@@ -105,7 +171,14 @@ onMounted(load)
       <p v-else-if="isEmpty" class="state">هنوز هیچ کاربری ثبت نشده است.</p>
 
       <template v-else>
-        <p class="count">{{ users.length }} کاربر نمایش داده شد.</p>
+        <div class="toolbar">
+          <p class="count">{{ users.length }} کاربر نمایش داده شد.</p>
+          <button class="export" type="button" :disabled="exporting" @click="exportCsv">
+            {{ exporting ? 'در حال آماده‌سازی…' : 'خروجی CSV' }}
+          </button>
+        </div>
+
+        <p v-if="exportError" class="export-error" role="alert">{{ exportError }}</p>
 
         <div class="table-scroll">
           <table>
@@ -116,6 +189,7 @@ onMounted(load)
               <tr>
                 <th scope="col">نام</th>
                 <th scope="col">ایمیل</th>
+                <th scope="col">شماره تماس</th>
                 <th scope="col">نقش‌ها</th>
                 <th scope="col">وضعیت</th>
                 <th scope="col">تاریخ عضویت</th>
@@ -126,6 +200,10 @@ onMounted(load)
                 <td data-label="نام">{{ user.full_name }}</td>
                 <td data-label="ایمیل">
                   <span dir="ltr" class="email">{{ user.email }}</span>
+                </td>
+                <td data-label="شماره تماس">
+                  <span v-if="user.phone" dir="ltr" class="phone">{{ user.phone }}</span>
+                  <span v-else class="muted">—</span>
                 </td>
                 <td data-label="نقش‌ها">{{ roleLabels(user.roles) }}</td>
                 <td data-label="وضعیت">
@@ -144,47 +222,10 @@ onMounted(load)
         </div>
       </template>
     </section>
-  </main>
+  </AdminLayout>
 </template>
 
 <style scoped>
-.admin-page {
-  width: min(100%, var(--content-max));
-  margin-inline: auto;
-  padding: clamp(1.5rem, 4vw, 3rem) var(--space-4) var(--space-8);
-}
-
-.brand {
-  display: inline-block;
-  margin-bottom: var(--space-5);
-  color: var(--color-primary);
-  font-size: var(--text-sm);
-  font-weight: 800;
-  letter-spacing: 0.14em;
-  text-decoration: none;
-  text-transform: uppercase;
-}
-
-.eyebrow {
-  margin: 0 0 var(--space-2);
-  color: var(--color-text-muted);
-  font-size: var(--text-sm);
-  font-weight: 700;
-}
-
-.admin-header h1 {
-  margin: 0 0 var(--space-3);
-  font-size: clamp(1.6rem, 3vw, 2.1rem);
-}
-
-.subtitle {
-  max-width: 60ch;
-  margin: 0 0 var(--space-5);
-  color: var(--color-text-muted);
-  font-size: var(--text-sm);
-  line-height: 1.9;
-}
-
 .card {
   padding: clamp(1rem, 3vw, 1.75rem);
   background: var(--color-surface);
@@ -235,10 +276,59 @@ onMounted(load)
   opacity: 0.7;
 }
 
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin-bottom: var(--space-3);
+}
+
 .count {
-  margin: 0 0 var(--space-3);
+  margin: 0;
   color: var(--color-text-muted);
   font-size: var(--text-sm);
+}
+
+.export {
+  padding: 0.55rem var(--space-4);
+  color: var(--color-primary-strong);
+  background: var(--color-primary-soft);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  font-family: inherit;
+  font-size: var(--text-sm);
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.export:hover:not(:disabled) {
+  border-color: var(--color-primary);
+}
+
+.export:disabled {
+  cursor: wait;
+  opacity: 0.7;
+}
+
+.export-error {
+  margin: 0 0 var(--space-3);
+  padding: var(--space-3);
+  color: #7f1d1d;
+  background: #fff1f0;
+  border: 1px solid #f3c4c0;
+  border-radius: var(--radius-md);
+  font-size: var(--text-sm);
+}
+
+.phone {
+  font-family: ui-monospace, 'Cascadia Code', monospace;
+  white-space: nowrap;
+}
+
+.muted {
+  color: var(--color-text-muted);
 }
 
 .table-scroll {
@@ -326,7 +416,8 @@ tbody tr:last-child td {
     font-size: var(--text-xs);
   }
 
-  .email {
+  .email,
+  .phone {
     white-space: normal;
     overflow-wrap: anywhere;
   }
