@@ -1,4 +1,5 @@
-import { flushPromises, mount, RouterLinkStub, type VueWrapper } from '@vue/test-utils'
+import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
+import { createMemoryHistory, createRouter } from 'vue-router'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import AdminUsersPage from '@/modules/admin/pages/AdminUsersPage.vue'
@@ -30,14 +31,23 @@ const OWNER: AdminUser = {
   created_at: '2026-11-24T09:00:00Z',
 }
 
-function mountPage(): VueWrapper {
-  return mount(AdminUsersPage, {
-    global: { stubs: { RouterLink: RouterLinkStub } },
+function buildRouter() {
+  const paths = ['/', '/admin', '/admin/users', '/admin/salons', '/admin/settings', '/admin/profile']
+  return createRouter({
+    history: createMemoryHistory(),
+    routes: paths.map((path) => ({ path, component: { template: '<div />' } })),
   })
 }
 
+async function mountPage(): Promise<VueWrapper> {
+  const router = buildRouter()
+  await router.push('/admin/users')
+  await router.isReady()
+  return mount(AdminUsersPage, { global: { plugins: [router] } })
+}
+
 async function mountLoaded(): Promise<VueWrapper> {
-  const wrapper = mountPage()
+  const wrapper = await mountPage()
   await flushPromises()
   return wrapper
 }

@@ -11,10 +11,10 @@ import uuid
 from collections.abc import Sequence
 from datetime import datetime
 
-from sqlalchemy import and_, or_, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
 
-from app.modules.identity.models import User, UserRole
+from app.modules.identity.models import OwnerApplication, User, UserRole
 
 
 def list_users_page(
@@ -62,3 +62,36 @@ def roles_for_users(
     for user_id, role in rows:
         roles.setdefault(user_id, []).append(role)
     return roles
+
+
+def count_users_by_status(session: Session, status: str) -> int:
+    """Count accounts in one status without loading their rows."""
+
+    total = session.scalar(select(func.count()).select_from(User).where(User.status == status))
+    return int(total or 0)
+
+
+def count_owner_applications_by_status(session: Session, status: str) -> int:
+    """Count owner applications in one review state."""
+
+    total = session.scalar(
+        select(func.count()).select_from(OwnerApplication).where(OwnerApplication.status == status)
+    )
+    return int(total or 0)
+
+
+def count_users_per_role(session: Session) -> dict[str, int]:
+    """Return how many accounts hold each role, in one grouped query."""
+
+    rows = session.execute(select(UserRole.role, func.count()).group_by(UserRole.role))
+    return {role: int(count) for role, count in rows}
+
+
+def registration_instants_since(session: Session, since: datetime) -> list[datetime]:
+    """Return only the creation instants of accounts registered at or after ``since``.
+
+    The growth chart buckets these values in Python so the query stays portable between
+    PostgreSQL and SQLite instead of relying on ``date_trunc``/``strftime``.
+    """
+
+    return list(session.scalars(select(User.created_at).where(User.created_at >= since)))

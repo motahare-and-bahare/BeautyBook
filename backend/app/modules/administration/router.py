@@ -20,7 +20,13 @@ from app.modules.administration.domain import (
     DEFAULT_PAGE_LIMIT,
     MAX_PAGE_LIMIT,
 )
-from app.modules.administration.schemas import AdminUserListResponse
+from app.modules.administration.schemas import (
+    AdminDashboardResponse,
+    AdminUserListResponse,
+    DashboardStatsResponse,
+    MonthlyRegistrationResponse,
+    RoleBreakdownResponse,
+)
 from app.modules.identity.dependencies import CurrentUser, require_roles
 from app.modules.identity.domain import DomainValidationError, Role
 from app.modules.identity.schemas import UserResponse
@@ -67,4 +73,35 @@ def list_users(
             for item in page.items
         ],
         next_cursor=page.next_cursor,
+    )
+
+
+@router.get("/dashboard", response_model=AdminDashboardResponse)
+def get_dashboard(
+    session: DatabaseSession,
+    _administrator: Administrator,
+) -> AdminDashboardResponse:
+    """Return the headline stats, recent registration growth, and role shares.
+
+    The request is administrator-only, exactly like the user list. Every number is read from the
+    database on each call, so the dashboard does not show a cached or hardcoded figure.
+    """
+
+    dashboard = service.get_dashboard(session)
+
+    return AdminDashboardResponse(
+        stats=DashboardStatsResponse(
+            active_users=dashboard.stats.active_users,
+            pending_salon_owners=dashboard.stats.pending_salon_owners,
+            active_services=dashboard.stats.active_services,
+            open_tickets=dashboard.stats.open_tickets,
+        ),
+        user_growth=[
+            MonthlyRegistrationResponse(month=point.month, count=point.count)
+            for point in dashboard.user_growth
+        ],
+        role_breakdown=[
+            RoleBreakdownResponse(role=item.role, count=item.count)
+            for item in dashboard.role_breakdown
+        ],
     )

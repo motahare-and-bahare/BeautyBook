@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { RouterLink } from 'vue-router'
 
+import AdminLayout from '@/modules/admin/components/AdminLayout.vue'
 import { roleLabels, statusLabel } from '@/modules/auth/labels'
 import { adminApi, DEFAULT_PAGE_SIZE, type AdminUser } from '@/services/api/admin'
 import { ApiError } from '@/services/api/client'
@@ -80,16 +80,11 @@ onMounted(load)
 </script>
 
 <template>
-  <main class="admin-page">
-    <header class="admin-header">
-      <RouterLink class="brand" to="/">BeautyBook</RouterLink>
-      <p class="eyebrow">پنل مدیریت</p>
-      <h1>کاربران</h1>
-      <p class="subtitle">
-        همهٔ حساب‌های ثبت‌شده، همراه با نقش‌ها و وضعیتشان. این صفحه فقط برای کاربران با نقش مدیر
-        در دسترس است.
-      </p>
-    </header>
+  <AdminLayout
+    eyebrow="پنل مدیریت"
+    title="مدیریت کاربران"
+    subtitle="همهٔ حساب‌های ثبت‌شده، همراه با نقش‌ها و وضعیتشان. این صفحه فقط برای کاربران با نقش مدیر در دسترس است."
+  >
 
     <section class="card" aria-live="polite">
       <div v-if="loading" class="state" role="status">
@@ -144,47 +139,10 @@ onMounted(load)
         </div>
       </template>
     </section>
-  </main>
+  </AdminLayout>
 </template>
 
 <style scoped>
-.admin-page {
-  width: min(100%, var(--content-max));
-  margin-inline: auto;
-  padding: clamp(1.5rem, 4vw, 3rem) var(--space-4) var(--space-8);
-}
-
-.brand {
-  display: inline-block;
-  margin-bottom: var(--space-5);
-  color: var(--color-primary);
-  font-size: var(--text-sm);
-  font-weight: 800;
-  letter-spacing: 0.14em;
-  text-decoration: none;
-  text-transform: uppercase;
-}
-
-.eyebrow {
-  margin: 0 0 var(--space-2);
-  color: var(--color-text-muted);
-  font-size: var(--text-sm);
-  font-weight: 700;
-}
-
-.admin-header h1 {
-  margin: 0 0 var(--space-3);
-  font-size: clamp(1.6rem, 3vw, 2.1rem);
-}
-
-.subtitle {
-  max-width: 60ch;
-  margin: 0 0 var(--space-5);
-  color: var(--color-text-muted);
-  font-size: var(--text-sm);
-  line-height: 1.9;
-}
-
 .card {
   padding: clamp(1rem, 3vw, 1.75rem);
   background: var(--color-surface);

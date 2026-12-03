@@ -166,6 +166,7 @@ async function submit(): Promise<void> {
           type="email"
           dir="ltr"
           autocomplete="email"
+          placeholder="ایمیل خود را وارد کنید"
           :error="errors.email"
           required
         />
@@ -177,6 +178,7 @@ async function submit(): Promise<void> {
           type="password"
           dir="ltr"
           autocomplete="current-password"
+          placeholder="رمز عبور خود را وارد کنید"
           :error="errors.password"
           required
         />

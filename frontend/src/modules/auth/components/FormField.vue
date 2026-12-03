@@ -10,6 +10,7 @@ const props = withDefaults(
     error?: string
     hint?: string
     required?: boolean
+    placeholder?: string
     /**
      * Text direction of the input content. Latin data such as email addresses and passwords
      * stays left to right even when the surrounding page is right to left.
@@ -44,6 +45,7 @@ const describedBy = computed(() => {
       v-model="model"
       :type="type"
       :dir="dir"
+      :placeholder="placeholder"
       :autocomplete="autocomplete"
       :required="required"
       :aria-invalid="error ? 'true' : undefined"
@@ -77,6 +79,11 @@ input {
   transition:
     border-color 120ms ease,
     box-shadow 120ms ease;
+}
+
+input::placeholder {
+  color: #999;
+  opacity: 1;
 }
 
 input:hover {
