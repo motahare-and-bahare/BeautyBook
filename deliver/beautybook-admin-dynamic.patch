@@ -1,0 +1,4136 @@
+diff --git a/.env.example b/.env.example
+index 3b30da5..ff7125c 100644
+--- a/.env.example
++++ b/.env.example
+@@ -9,6 +9,11 @@ DATABASE_URL=postgresql+psycopg://beautybook_app:CHANGE_ME@127.0.0.1:5432/beauty
+ # Separate database for integration tests.
+ TEST_DATABASE_URL=postgresql+psycopg://beautybook_app:CHANGE_ME@127.0.0.1:5432/beautybook_test
+ 
++# Local alternative: a single SQLite file (ADR-0011). PostgreSQL remains required for production
++# and for the booking concurrency and exclusion-constraint tests.
++# DATABASE_URL=sqlite+pysqlite:///./beautybook.db
++# TEST_DATABASE_URL=sqlite+pysqlite:///./beautybook_test.db
++
+ # Sessions (absolute lifetime in days).
+ SESSION_TTL_DAYS=7
+ # Leave unset to derive from APP_ENV. Explicit true/false overrides the derivation.
+diff --git a/AGENTS.md b/AGENTS.md
+index 7739c83..f9a20d6 100644
+--- a/AGENTS.md
++++ b/AGENTS.md
+@@ -424,10 +424,12 @@ verified with concurrent PostgreSQL integration tests before F-009 is marked Don
+ 
+ ## 12. Database and migrations
+ 
+-- PostgreSQL is the default application database for development, integration tests, and
+-  production.
+-- SQLite may be used only for fast, lightweight unit-level tests where the behavior is portable.
+-- SQLite must never be used in production.
++- PostgreSQL is the default application database for development, integration tests,
++  concurrency tests, and production.
++- SQLite is also accepted for a local, single-operator setup (ADR-0011). The engine enables
++  foreign keys and reads timestamps back as UTC, but SQLite cannot provide the booking exclusion
++  constraint or multi-writer concurrency; those tests still run on PostgreSQL.
++- SQLite must not be presented as production-equivalent for booking correctness.
+ - Use SQLAlchemy 2.x and Alembic.
+ - Every schema change needs a migration. Do not modify a released migration; add a new one.
+ - Keep migrations deterministic and review generated SQL manually.
+diff --git a/README.md b/README.md
+index 0c28dba..c1c2bde 100644
+--- a/README.md
++++ b/README.md
+@@ -351,6 +351,37 @@ python -m venv .venv
+ .\.venv\Scripts\python.exe -m mypy
+ ```
+ 
++### First administrator (bootstrap)
++
++The administrator role is never available through public registration. The first administrator is
++created once, by an operator, with the administrative CLI:
++
++```powershell
++cd backend
++.\.venv\Scripts\python.exe -m app.cli create-admin --email admin@beautybook.com --full-name "Site Administrator"
++```
++
++On macOS or Linux use `.venv/bin/python` instead. The command prompts for the password; when
++standard input is not a terminal it reads the first line instead:
++
++```bash
++cd backend
++printf '%s\n' 'a-long-password-of-at-least-12-characters' \
++  | .venv/bin/python -m app.cli create-admin --email admin@beautybook.com
++```
++
++What the command does:
++
++- Applies `alembic upgrade head` first if the tables do not exist yet.
++- Creates one **active** account holding the `admin` **and** `customer` roles in a single commit.
++- Hashes the password with Argon2id; the plain password is never stored, logged, or accepted as a
++  command-line argument.
++- Enforces the same password policy as registration (12-128 characters).
++- Refuses an email that is already registered and changes nothing, so running it twice is safe.
++
++Sign in at `http://127.0.0.1:5173/login` with that email and password. `GET /api/v1/auth/me` then
++returns roles `["admin", "customer"]`, which is what the administrator screens check.
++
+ ### Frontend
+ 
+ ```powershell
+@@ -386,9 +417,9 @@ npm run dev
+ Open `http://127.0.0.1:5173/login` or `http://127.0.0.1:5173/register`. The Vite development server
+ proxies `/api` to `http://127.0.0.1:8000`, so both pages use the real backend and PostgreSQL.
+ 
+-Customer registration, login, and `/auth/me` are implemented. Logout, the account dashboard, the
+-owner application journey, the administrator review queue, and the administrator bootstrap command
+-are the remaining F-001 steps.
++Customer registration, login, `/auth/me`, and the administrator bootstrap command are implemented.
++Logout, the account dashboard, the owner application journey, the administrator review queue, and
++the administrator user list (`GET /admin/users`, F-014) are the remaining steps.
+ 
+ ---
+ 
+diff --git a/Task-List.md b/Task-List.md
+index 128a37c..80710c8 100644
+--- a/Task-List.md
++++ b/Task-List.md
+@@ -74,12 +74,13 @@ For every new feature:
+ | F-011 | Salon owner dashboard: appointment list/calendar and booking management | bookings | P1 | Proposed | F-009 | `docs/features/F-011-owner-bookings/SPEC.md` | `docs/features/F-011-owner-bookings/PLAN.md` |
+ | F-012 | Cancellation and rescheduling policies with audit history | bookings | P1 | Proposed | F-009, F-010, F-011 | `docs/features/F-012-cancellation-policies/SPEC.md` | `docs/features/F-012-cancellation-policies/PLAN.md` |
+ | F-013 | Email notifications and reminders using an outbox | notifications | P1 | Proposed | F-009 | `docs/features/F-013-notifications/SPEC.md` | `docs/features/F-013-notifications/PLAN.md` |
+-| F-014 | Administration: users, salon moderation, settings, audit log, support actions | administration | P1 | Proposed | F-002, F-003, F-004 | `docs/features/F-014-administration/SPEC.md` | `docs/features/F-014-administration/PLAN.md` |
++| F-014 | Administration: users, salon moderation, settings, audit log, support actions | administration | P1 | In Progress | F-002, F-003, F-004 | `docs/features/F-014-administration/SPEC.md` | `docs/features/F-014-administration/PLAN.md` |
+ | F-015 | Customer reviews and ratings | reviews | P2 | Deferred | F-009, F-012 | `docs/features/F-015-reviews/SPEC.md` | `docs/features/F-015-reviews/PLAN.md` |
+ | F-016 | Deposits, online payments, refunds | payments | P2 | Deferred | F-009, F-012, F-013 | `docs/features/F-016-payments/SPEC.md` | `docs/features/F-016-payments/PLAN.md` |
+ | F-017 | Reporting and operational dashboards | reporting | P2 | Deferred | F-009, F-014 | `docs/features/F-017-reporting/SPEC.md` | `docs/features/F-017-reporting/PLAN.md` |
+ | F-018 | Production readiness: security review, backups, observability, runbooks | platform | P0 | Proposed | F-001 - F-014 | `docs/features/F-018-production-readiness/SPEC.md` | `docs/features/F-018-production-readiness/PLAN.md` |
+ | F-019 | Persian localization and RTL layout for the login and customer-registration screens (copy, `dir="rtl"`, Persian font stack) | frontend | P1 | Done | F-001 | `docs/features/F-019-persian-rtl-auth/SPEC.md` | `docs/features/F-019-persian-rtl-auth/PLAN.md` |
++| F-020 | SQLite support: configuration, engine, UTC timestamps, migrations, `create-admin` bootstrap, tests, and documentation | platform | P1 | Done | F-001 | `docs/features/F-020-sqlite-support/SPEC.md` | `docs/features/F-020-sqlite-support/PLAN.md` |
+ 
+ ### Notes on task IDs
+ 
+@@ -125,9 +126,9 @@ Deliverables:
+ 
+ - SPEC: `docs/features/F-001-authentication/SPEC.md`
+ - PLAN: `docs/features/F-001-authentication/PLAN.md`
+-- Status: `In Progress`; Steps 0-5, Step 7, Step 8, and the customer registration/login frontend
+-  slice are implemented and verified. Owner application, administrator review, logout, the account
+-  dashboard, and the remaining screens remain.
++- Status: `In Progress`; Steps 0-5, Step 7, Step 8, Step 10 (administrator bootstrap CLI), and the
++  customer registration/login frontend slice are implemented and verified. Owner application,
++  administrator review, logout, the account dashboard, and the remaining screens remain.
+ - Scope change (2026-11-18): separate customer and salon-owner registration flows; salon-owner
+   accounts and applications require administrator approval; administrator accounts are never public.
+ - Approved decisions: ADR-0005 (session strategy) and ADR-0010 (registration flows and role
+@@ -200,4 +201,7 @@ owner may exist.
+ | 2026-11-19 | F-001 Step 7 implemented with TDD: `POST /api/v1/auth/login` verifies the Argon2id hash, uses a dummy hash for unknown emails, returns a generic `401 INVALID_CREDENTIALS`, reveals `ACCOUNT_PENDING_APPROVAL`/`ACCOUNT_REJECTED`/`ACCOUNT_SUSPENDED` only after a correct password, rehashes outdated hashes, rotates the caller's current session while keeping other sessions valid, and issues fresh session/CSRF cookies. The Vue login page now works against the live endpoint and shows the status-aware messages. 243 backend tests pass; 19 frontend tests pass; lint/format/mypy, typecheck, and production build clean; live browser check registered a customer, rejected a wrong password with 401, signed in with 200, and PostgreSQL showed 2 sessions with 1 revoked by rotation. |
+ | 2026-11-19 | F-001 Step 8 implemented with TDD: `GET /api/v1/auth/me` resolves the opaque session cookie, rejects missing/unknown/expired/revoked/non-active sessions with `401 UNAUTHENTICATED`, and returns the safe user shape with roles read from the database on every request. Added `CurrentUser` and the reusable `require_roles(...)` dependency, which validates role names at wiring time, permits any one matching role, and returns `403 FORBIDDEN` without calling the handler. 259 backend tests pass; lint, format, and mypy clean; README now documents the exact two-terminal run commands. |
+ | 2026-11-20 | F-019 implemented with TDD: the login and customer-registration screens are now Persian and right to left. `index.html` declares `lang="fa" dir="rtl"`; the font stack prefers Vazirmatn then Persian-capable system fonts; all headings, labels, hints, buttons, status/role labels and frontend error messages are Persian; backend field errors are mapped to Persian text; email and password inputs keep `dir="ltr"`. No dependency was added. 25 frontend tests pass; typecheck and production build clean; a live browser check confirmed `lang=fa`, `dir=rtl`, Persian validation and duplicate-email messages, and Persian success panels. |
++| 2026-11-25 | F-014 increment 1 implemented with TDD: administrator-only `GET /api/v1/admin/users` with keyset cursor pagination (`limit` 1-100, default 20), roles read per request, the canonical safe account projection, and the documented `401`/`403`/`422` errors. Frontend adds the `/admin/users` page (loading, empty, error, retry, load-more), an auth store that resolves `/auth/me`, a router guard that redirects a signed-out visitor to login and a non-admin to the new `/forbidden` page, and an administrator link on the login success panel. No schema change. 12 backend tests and 10 frontend tests added; backend suite green against PostgreSQL; ruff, format, mypy, typecheck, and production build clean. SPEC/PLAN created before implementation at the owner's request; search, filters, and read auditing remain open. |
++| 2026-11-25 | F-001 Step 10 implemented with TDD: `python -m app.cli create-admin` creates the first administrator (active account with the `admin` and `customer` roles) in one commit, reads the password from the terminal or piped standard input so it never appears in `argv`, enforces the registration password policy, refuses a duplicate email without changing data, and reports database/migration problems without a traceback. The use case lives in `identity.service.create_admin` and reuses the registration domain rules and repository. Unit tests cover the command wiring; PostgreSQL integration tests cover the writes. 7 unit and 8 integration tests added; 272 tests pass against PostgreSQL; lint, format, and mypy clean. `GET /admin/users` remains part of F-014. |
++| 2026-11-25 | F-020 implemented with TDD: `DATABASE_URL` now accepts `sqlite+pysqlite://` and `sqlite://` alongside PostgreSQL; the engine enables SQLite foreign keys, permits FastAPI worker threads, and reads naive SQLite timestamps back as UTC-aware instants; Alembic uses batch mode for SQLite; duplicate-email detection understands SQLite's constraint message; the test harness cleans tables with `DELETE`. A new SQLite integration test applies the real migration to a temporary file, bootstraps an administrator through `python -m app.cli create-admin`, signs in, resolves the session, proves foreign keys are enforced, and paginates the admin list; an Alembic upgrade -> downgrade -> upgrade round trip is covered. 23 focused tests pass, the full PostgreSQL suite passes with 322 tests, and ruff, format, and mypy are clean. ADR-0011 supersedes ADR-0002 in part. |
+ | 2026-11-23 | Documentation only: created root `SRS.md` as a consolidated requirements document with an explicit per-user capability catalogue (public visitor, customer, salon owner, administrator), the localization requirements implemented in F-019, and a senior engineering review (`SR-01`…`SR-25`) with severity, evidence, and a proposed remediation plan. `docs/SRS.md` v1.0 stays the approved baseline. `SR-01` records that the two SRS files duplicate the source of truth and must be consolidated before either is changed again. No application code changed; no tests were needed. |
+diff --git a/backend/README.md b/backend/README.md
+index 4d966dc..e710143 100644
+--- a/backend/README.md
++++ b/backend/README.md
+@@ -49,7 +49,8 @@ modules/<module>/
+ - Services own transactions and authorization.
+ - Domain code imports no FastAPI or SQLAlchemy.
+ - Modules do not import another module's ORM models.
+-- PostgreSQL is the main database; SQLite is only for lightweight tests.
++- PostgreSQL is the production database; SQLite is supported for a local single-operator setup
++  and for tests (ADR-0011).
+ - Every schema change uses Alembic.
+ - Every protected endpoint has a negative authorization test.
+ - Never return ORM objects directly.
+@@ -67,6 +68,24 @@ Copy-Item ..\.env.example ..\.env   # then replace the placeholders
+ 
+ On macOS or Linux use `source .venv/bin/activate` and `pip install -e ".[dev]"`.
+ 
++### Using SQLite instead of PostgreSQL
++
++A single-file SQLite database is supported for local development (ADR-0011). Put one of these in
++`../.env` instead of the PostgreSQL URL:
++
++```dotenv
++# macOS or Linux
++DATABASE_URL=sqlite+pysqlite:///./beautybook.db
++# Windows
++# DATABASE_URL=sqlite+pysqlite:///C:/path/to/beautybook.db
++```
++
++Relative paths resolve against the folder you run the command from, so run the commands below
++from `backend/`. The same migrations and the same `create-admin` command work; the engine enables
++foreign keys, reads timestamps back as UTC, and accepts FastAPI's worker threads. SQLite does not
++provide the booking concurrency and exclusion-constraint guarantees, so those tests still need
++PostgreSQL.
++
+ Apply the database migration (uses `DATABASE_URL` from `../.env`):
+ 
+ ```powershell
+@@ -81,6 +100,46 @@ Run the API:
+ 
+ Check `http://127.0.0.1:8000/health` and `http://127.0.0.1:8000/ready`.
+ 
++## First administrator (bootstrap)
++
++Administrator accounts are never created through the HTTP API. Create the first one once, after
++applying the migrations:
++
++```powershell
++.\.venv\Scripts\python.exe -m app.cli create-admin --email admin@beautybook.com --full-name "Site Administrator"
++```
++
++On macOS or Linux use `.venv/bin/python`. The password is read from the terminal. When standard
++input is piped, the first line is used instead, so no password ever appears in `argv`:
++
++```bash
++printf '%s\n' 'a-long-password-of-at-least-12-characters' \
++  | .venv/bin/python -m app.cli create-admin --email admin@beautybook.com
++```
++
++The account is created active with the `admin` and `customer` roles in one commit. A duplicate
++email is refused without changing data, and a password outside the 12-128 character policy is
++rejected before anything is written. The command uses `DATABASE_URL`, so it works against both
++PostgreSQL and SQLite.
++
++### Changing an administrator in a SQLite development database
++
++To change an account that already exists, use the operator script. It talks to the SQLite file
++directly, so it also works when the application settings are not configured:
++
++```powershell
++.\.venv\Scripts\python.exe scripts\set_admin_credentials.py `
++  --database beautybook.db `
++  --email motahareborna@gmail.com `
++  --full-name Motahare
++```
++
++It validates the new email, name, and password with the same domain rules as the application,
++stores a fresh Argon2id hash, revokes that account's active sessions, and verifies the new
++password against the stored hash before committing. Pass `--current-email` when the database has
++more than one administrator and `--keep-sessions` to leave existing sessions signed in. The
++password is read from the terminal, or from standard input when piped.
++
+ Verify:
+ 
+ ```powershell
+diff --git a/backend/app/api/v1/router.py b/backend/app/api/v1/router.py
+index 8bc95c0..a792c8e 100644
+--- a/backend/app/api/v1/router.py
++++ b/backend/app/api/v1/router.py
+@@ -8,7 +8,9 @@ from __future__ import annotations
+ 
+ from fastapi import APIRouter
+ 
++from app.modules.administration.router import router as administration_router
+ from app.modules.identity.router import router as identity_router
+ 
+ router = APIRouter()
+ router.include_router(identity_router)
++router.include_router(administration_router)
+diff --git a/backend/app/cli.py b/backend/app/cli.py
+index 24c1b5c..854ed71 100644
+--- a/backend/app/cli.py
++++ b/backend/app/cli.py
+@@ -1,17 +1,43 @@
+ """BeautyBook administrative command line.
+ 
+ These commands run with direct database access and are deliberately never mounted on the
+-HTTP application. The first administrator bootstrap command is added in F-001 Step 10.
++HTTP application. They are the only way to create an account with the ``admin`` role without
++an existing administrator, which is why they require database access and are run by an
++operator rather than exposed as an endpoint.
++
++Usage (run from ``backend/``, with ``DATABASE_URL`` configured)::
++
++    python -m app.cli create-admin --email admin@beautybook.com --full-name "Site Admin"
++
++The password is read from the terminal, or from standard input when it is piped. It is never
++accepted as a command-line argument, so it cannot leak through shell history or the process
++list.
+ """
+ 
+ from __future__ import annotations
+ 
+ import argparse
+-from collections.abc import Sequence
++import getpass
++import sys
++from collections.abc import Callable, Sequence
++
++from sqlalchemy.exc import OperationalError, SQLAlchemyError
++from sqlalchemy.orm import Session
++
++from app.core.logging import configure_logging
++from app.infrastructure.database import get_session_factory
++from app.modules.identity import service
++from app.modules.identity.domain import DomainValidationError
++
++DEFAULT_ADMIN_FULL_NAME = "BeautyBook Administrator"
++
++EXIT_OK = 0
++EXIT_FAILED = 1
++EXIT_USAGE = 2
+ 
+ 
+ def build_parser() -> argparse.ArgumentParser:
+-    return argparse.ArgumentParser(
++    parser = argparse.ArgumentParser(
+         prog="python -m app.cli",
+         description=(
+             "BeautyBook administrative tools. They require database access, are run by an "
+@@ -19,10 +45,104 @@ def build_parser() -> argparse.ArgumentParser:
+         ),
+     )
+ 
++    subcommands = parser.add_subparsers(dest="command", metavar="<command>")
++
++    create_admin = subcommands.add_parser(
++        "create-admin",
++        help="Create the first administrator account.",
++        description=(
++            "Create an active administrator with the admin and customer roles. The password is "
++            "read from standard input, never from the command line."
++        ),
++    )
++    create_admin.add_argument(
++        "--email",
++        required=True,
++        help="Email address of the administrator. It is normalized to lowercase.",
++    )
++    create_admin.add_argument(
++        "--full-name",
++        dest="full_name",
++        default=DEFAULT_ADMIN_FULL_NAME,
++        help=f"Display name (default: {DEFAULT_ADMIN_FULL_NAME!r}).",
++    )
++    create_admin.set_defaults(handler=run_create_admin)
++
++    return parser
++
++
++def read_password() -> str:
++    """Read the administrator password from the terminal or from standard input.
++
++    A hidden prompt is used when a terminal is attached. When standard input is piped (for
++    example in a deployment script) the first line is used instead. The value never becomes
++    part of ``sys.argv``.
++    """
++
++    if sys.stdin.isatty():
++        return getpass.getpass("Administrator password: ")
++    return sys.stdin.readline().rstrip("\r\n")
++
++
++def run_create_admin(args: argparse.Namespace) -> int:
++    """Create the first administrator and report the outcome without leaking secrets."""
++
++    password = read_password()
++    session: Session | None = None
++
++    try:
++        session = get_session_factory()()
++        result = service.create_admin(
++            session,
++            full_name=args.full_name,
++            email=args.email,
++            password=password,
++        )
++    except DomainValidationError as error:
++        _fail(error.message)
++        return EXIT_FAILED
++    except service.EmailAlreadyRegisteredError:
++        _fail("An account with this email already exists. Choose another email address.")
++        return EXIT_FAILED
++    except OperationalError:
++        _fail(
++            "The database is not reachable. Check DATABASE_URL and run the migrations first "
++            "(alembic upgrade head)."
++        )
++        return EXIT_FAILED
++    except SQLAlchemyError:
++        _fail(
++            "The database rejected the write. Apply the migrations (alembic upgrade head) and "
++            "check the application logs."
++        )
++        return EXIT_FAILED
++    finally:
++        if session is not None:
++            session.close()
++
++    print(
++        f"Created administrator {result.user.email} "
++        f"(id={result.user.id}) with roles: {', '.join(result.roles)}."
++    )
++    print("Sign in with this email and the password you just entered.")
++    return EXIT_OK
++
++
++def _fail(message: str) -> None:
++    print(f"error: {message}", file=sys.stderr)
++
+ 
+ def main(argv: Sequence[str] | None = None) -> int:
+-    build_parser().parse_args(argv)
+-    return 0
++    parser = build_parser()
++    args = parser.parse_args(argv)
++
++    handler: Callable[[argparse.Namespace], int] | None = getattr(args, "handler", None)
++    if handler is None:
++        parser.print_help()
++        return EXIT_USAGE
++
++    configure_logging()
++    return handler(args)
+ 
+ 
+ if __name__ == "__main__":
+diff --git a/backend/app/core/config.py b/backend/app/core/config.py
+index 3c68402..77a458d 100644
+--- a/backend/app/core/config.py
++++ b/backend/app/core/config.py
+@@ -15,6 +15,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
+ AppEnv = Literal["development", "test", "production"]
+ 
+ POSTGRESQL_PREFIX = "postgresql+psycopg://"
++SQLITE_PREFIXES = ("sqlite+pysqlite://", "sqlite://")
+ 
+ 
+ class Settings(BaseSettings):
+@@ -49,14 +50,22 @@ class Settings(BaseSettings):
+ 
+     @field_validator("database_url", "test_database_url")
+     @classmethod
+-    def require_psycopg_driver(cls, value: str | None) -> str | None:
++    def require_supported_database_url(cls, value: str | None) -> str | None:
++        """Accept the production PostgreSQL driver and the local SQLite driver only.
++
++        PostgreSQL remains the production database. SQLite is accepted for a local,
++        single-operator deployment and for tests (ADR-0011); it cannot provide the booking
++        concurrency guarantees that PostgreSQL provides.
++        """
++
+         if value is None:
+             return None
+-        if not value.startswith(POSTGRESQL_PREFIX):
+-            raise ValueError(
+-                f"must be a PostgreSQL URL using the psycopg driver ({POSTGRESQL_PREFIX}...)"
+-            )
+-        return value
++        if value.startswith(POSTGRESQL_PREFIX) or value.startswith(SQLITE_PREFIXES):
++            return value
++        raise ValueError(
++            "must be a PostgreSQL URL using the psycopg driver "
++            f"({POSTGRESQL_PREFIX}...) or a SQLite URL (sqlite+pysqlite:///...)"
++        )
+ 
+     @property
+     def secure_cookies(self) -> bool:
+diff --git a/backend/app/infrastructure/database.py b/backend/app/infrastructure/database.py
+index a1fbce5..57122a7 100644
+--- a/backend/app/infrastructure/database.py
++++ b/backend/app/infrastructure/database.py
+@@ -1,16 +1,32 @@
+-"""Database engine, session factory, and the declarative base.
++"""Database engine, session factory, the declarative base, and the UTC datetime type.
+ 
+ The engine is created lazily on first use so importing the application never opens a
+-connection. Models arrive in F-001 Step 2 and will use :class:`Base`.
++connection.
++
++PostgreSQL is the production database. SQLite is supported for a local, single-operator setup
++and for tests (ADR-0011), so this module hides the three differences that matter to the rest of
++the application:
++
++* SQLite does not enforce foreign keys unless each connection enables the pragma.
++* SQLite has no timezone-aware type; it stores a naive UTC string and returns a naive
++  ``datetime``. ``UTCDateTime`` returns an aware UTC value so comparisons never mix naive and
++  aware instants.
++* FastAPI runs synchronous endpoints in worker threads, and PySQLite refuses connections shared
++  across threads unless ``check_same_thread`` is disabled.
+ """
+ 
+ from __future__ import annotations
+ 
++import sqlite3
+ from collections.abc import Iterator
++from datetime import UTC, datetime
++from typing import Any
+ 
+-from sqlalchemy import create_engine
+-from sqlalchemy.engine import Engine
++from sqlalchemy import DateTime, TypeDecorator, create_engine, event
++from sqlalchemy.dialects.sqlite import DATETIME as SQLITE_DATETIME
++from sqlalchemy.engine import Dialect, Engine, make_url
+ from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
++from sqlalchemy.sql.type_api import TypeEngine
+ 
+ from app.core.config import get_settings
+ 
+@@ -19,6 +35,81 @@ class Base(DeclarativeBase):
+     """Base class for SQLAlchemy 2.x typed models."""
+ 
+ 
++class UTCDateTime(TypeDecorator[datetime]):
++    """Store instants in UTC and always read them back timezone-aware.
++
++    PostgreSQL already returns aware values for ``timestamptz``. SQLite stores the value without
++    an offset, so a naive result is interpreted as UTC. Writing an instant always converts it to
++    UTC first, which keeps both databases consistent regardless of the server's local timezone.
++
++    On SQLite the value is also stored with one-second precision, the same precision as
++    ``CURRENT_TIMESTAMP`` used by the migration's server defaults. SQLAlchemy's default format
++    adds ``.000000``, so a keyset cursor would compare ``19:32:35.000000`` (bound value) with
++    ``19:32:35`` (stored server default) and treat an equal timestamp as greater. Matching the
++    server default's format keeps keyset pagination correct.
++    """
++
++    impl = DateTime(timezone=True)
++    cache_ok = True
++
++    def load_dialect_impl(self, dialect: Dialect) -> TypeEngine[Any]:
++        if dialect.name == "sqlite":
++            return dialect.type_descriptor(
++                SQLITE_DATETIME(
++                    storage_format=(
++                        "%(year)04d-%(month)02d-%(day)02d %(hour)02d:%(minute)02d:%(second)02d"
++                    ),
++                    regexp=r"(\d+)-(\d+)-(\d+) (\d+):(\d+):(\d+)",
++                )
++            )
++        return dialect.type_descriptor(DateTime(timezone=True))
++
++    def process_bind_param(self, value: datetime | None, dialect: Dialect) -> datetime | None:
++        if value is None:
++            return None
++        if value.tzinfo is None:
++            return value.replace(tzinfo=UTC)
++        return value.astimezone(UTC)
++
++    def process_result_value(self, value: datetime | None, dialect: Dialect) -> datetime | None:
++        if value is None:
++            return None
++        if value.tzinfo is None:
++            return value.replace(tzinfo=UTC)
++        return value.astimezone(UTC)
++
++
++def _backend_name(url: str) -> str:
++    return make_url(url).get_backend_name()
++
++
++def create_database_engine(url: str) -> Engine:
++    """Build an engine with the settings each backend needs.
++
++    Both the application engine and the test engine use this function, so a test can never pass
++    with connection behavior that the running application does not have.
++    """
++
++    options: dict[str, Any] = {"pool_pre_ping": True}
++    if _backend_name(url) == "sqlite":
++        options["connect_args"] = {"check_same_thread": False}
++
++    engine = create_engine(url, **options)
++
++    if _backend_name(url) == "sqlite":
++
++        @event.listens_for(engine, "connect")
++        def _enable_foreign_keys(dbapi_connection: Any, _record: Any) -> None:
++            # Off by default in SQLite; without it the cascade and reference rules in the
++            # migration would not be enforced.
++            if isinstance(dbapi_connection, sqlite3.Connection):
++                cursor = dbapi_connection.cursor()
++                cursor.execute("PRAGMA foreign_keys=ON")
++                cursor.close()
++
++    return engine
++
++
+ _engine: Engine | None = None
+ _session_factory: sessionmaker[Session] | None = None
+ 
+@@ -26,7 +117,7 @@ _session_factory: sessionmaker[Session] | None = None
+ def get_engine() -> Engine:
+     global _engine
+     if _engine is None:
+-        _engine = create_engine(get_settings().database_url, pool_pre_ping=True)
++        _engine = create_database_engine(get_settings().database_url)
+     return _engine
+ 
+ 
+diff --git a/backend/app/modules/administration/__init__.py b/backend/app/modules/administration/__init__.py
+new file mode 100644
+index 0000000..7540412
+--- /dev/null
++++ b/backend/app/modules/administration/__init__.py
+@@ -0,0 +1 @@
++"""Administration module: the administrator user list."""
+diff --git a/backend/app/modules/administration/domain.py b/backend/app/modules/administration/domain.py
+new file mode 100644
+index 0000000..a268f15
+--- /dev/null
++++ b/backend/app/modules/administration/domain.py
+@@ -0,0 +1,87 @@
++"""Framework-free pagination rules for the administrator user list.
++
++The cursor is opaque to clients on purpose: it carries the sort key of the last row on the page
++(``created_at`` and ``id``), so the next page is a keyset query rather than an offset. An offset
++would skip or repeat rows whenever a user is created between two requests.
++
++Nothing here imports FastAPI or SQLAlchemy, so the encoding rules are unit-testable and cannot
++leak persistence details into the HTTP layer.
++"""
++
++from __future__ import annotations
++
++import base64
++import binascii
++import uuid
++from datetime import UTC, datetime
++
++from app.modules.identity.domain import DomainValidationError
++
++DEFAULT_PAGE_LIMIT = 20
++MAX_PAGE_LIMIT = 100
++CURSOR_MAX_LENGTH = 512
++
++
++def _invalid_cursor() -> DomainValidationError:
++    return DomainValidationError(
++        "INVALID_CURSOR",
++        "The pagination cursor is not valid. Start again without a cursor.",
++        "cursor",
++    )
++
++
++def encode_cursor(created_at: datetime, user_id: uuid.UUID) -> str:
++    """Encode the sort key of the last row on a page as an opaque cursor.
++
++    A naive timestamp is treated as UTC because the database always stores instants; the cursor
++    must never depend on the server's local timezone.
++    """
++
++    moment = created_at if created_at.tzinfo is not None else created_at.replace(tzinfo=UTC)
++    raw = f"{moment.isoformat()}|{user_id}"
++    return base64.urlsafe_b64encode(raw.encode("utf-8")).decode("ascii").rstrip("=")
++
++
++def decode_cursor(cursor: str) -> tuple[datetime, uuid.UUID]:
++    """Return the sort key stored in ``cursor`` or raise ``INVALID_CURSOR``.
++
++    Every malformed input — wrong alphabet, missing separator, unusable timestamp, unusable id,
++    or a timestamp without a timezone — is the same client error. It must never become a 500.
++    """
++
++    padded = cursor + "=" * (-len(cursor) % 4)
++    try:
++        raw = base64.urlsafe_b64decode(padded.encode("ascii")).decode("utf-8")
++    except (binascii.Error, UnicodeDecodeError, UnicodeEncodeError, ValueError) as error:
++        raise _invalid_cursor() from error
++
++    moment_text, separator, id_text = raw.partition("|")
++    if not separator or not moment_text or not id_text:
++        raise _invalid_cursor()
++
++    try:
++        moment = datetime.fromisoformat(moment_text)
++        user_id = uuid.UUID(id_text)
++    except ValueError as error:
++        raise _invalid_cursor() from error
++
++    if moment.tzinfo is None:
++        raise _invalid_cursor()
++
++    return moment, user_id
++
++
++def ensure_limit_is_supported(limit: int) -> int:
++    """Reject a page size outside the supported range.
++
++    The HTTP layer validates this too; the use case re-checks because it is the last place that
++    can protect the database from an unbounded query.
++    """
++
++    if limit < 1 or limit > MAX_PAGE_LIMIT:
++        raise DomainValidationError(
++            "INVALID_PAGE_LIMIT",
++            f"Choose a page size between 1 and {MAX_PAGE_LIMIT}.",
++            "limit",
++        )
++    return limit
+diff --git a/backend/app/modules/administration/repository.py b/backend/app/modules/administration/repository.py
+new file mode 100644
+index 0000000..c409437
+--- /dev/null
++++ b/backend/app/modules/administration/repository.py
+@@ -0,0 +1,64 @@
++"""Persistence queries for the administrator user list.
++
++Queries only read; they contain no authorization or pagination decisions. The page is fetched
++with a keyset cursor, and roles are loaded for the whole page in one query so the list never
++becomes an N+1 read path.
++"""
++
++from __future__ import annotations
++
++import uuid
++from collections.abc import Sequence
++from datetime import datetime
++
++from sqlalchemy import and_, or_, select
++from sqlalchemy.orm import Session
++
++from app.modules.identity.models import User, UserRole
++
++
++def list_users_page(
++    session: Session,
++    *,
++    limit: int,
++    after: tuple[datetime, uuid.UUID] | None,
++) -> list[User]:
++    """Return up to ``limit`` users ordered by ``created_at`` then ``id``, both descending.
++
++    ``after`` is the sort key of the previous page's last row. The comparison is a strict
++    "older than" keyset condition, so a row that was already returned can never appear again.
++    """
++
++    statement = select(User).order_by(User.created_at.desc(), User.id.desc()).limit(limit)
++
++    if after is not None:
++        moment, user_id = after
++        statement = statement.where(
++            or_(
++                User.created_at < moment,
++                and_(User.created_at == moment, User.id < user_id),
++            )
++        )
++
++    return list(session.scalars(statement))
++
++
++def roles_for_users(
++    session: Session,
++    user_ids: Sequence[uuid.UUID],
++) -> dict[uuid.UUID, list[str]]:
++    """Return the roles of every requested user in one query, sorted per user."""
++
++    if not user_ids:
++        return {}
++
++    rows = session.execute(
++        select(UserRole.user_id, UserRole.role)
++        .where(UserRole.user_id.in_(user_ids))
++        .order_by(UserRole.role)
++    )
++
++    roles: dict[uuid.UUID, list[str]] = {}
++    for user_id, role in rows:
++        roles.setdefault(user_id, []).append(role)
++    return roles
+diff --git a/backend/app/modules/administration/router.py b/backend/app/modules/administration/router.py
+new file mode 100644
+index 0000000..28de19a
+--- /dev/null
++++ b/backend/app/modules/administration/router.py
+@@ -0,0 +1,70 @@
++"""Administration HTTP endpoints.
++
++Every route in this module is administrator-only. The role check lives in the router's
++dependencies, so a handler can never run for a caller without the ``admin`` role, and a missing
++session is answered with ``401`` before ``403`` is considered. The UI is not trusted for this.
++"""
++
++from __future__ import annotations
++
++from typing import Annotated
++
++from fastapi import APIRouter, Depends, Query
++from sqlalchemy.orm import Session
++
++from app.core.errors import AppError
++from app.infrastructure.database import get_session
++from app.modules.administration import service
++from app.modules.administration.domain import (
++    CURSOR_MAX_LENGTH,
++    DEFAULT_PAGE_LIMIT,
++    MAX_PAGE_LIMIT,
++)
++from app.modules.administration.schemas import AdminUserListResponse
++from app.modules.identity.dependencies import CurrentUser, require_roles
++from app.modules.identity.domain import DomainValidationError, Role
++from app.modules.identity.schemas import UserResponse
++
++router = APIRouter(prefix="/admin", tags=["admin"])
++
++DatabaseSession = Annotated[Session, Depends(get_session)]
++Administrator = Annotated[CurrentUser, Depends(require_roles(Role.ADMIN))]
++
++
++@router.get("/users", response_model=AdminUserListResponse)
++def list_users(
++    session: DatabaseSession,
++    _administrator: Administrator,
++    limit: Annotated[int, Query(ge=1, le=MAX_PAGE_LIMIT)] = DEFAULT_PAGE_LIMIT,
++    cursor: Annotated[str | None, Query(max_length=CURSOR_MAX_LENGTH)] = None,
++) -> AdminUserListResponse:
++    """List accounts newest first, with roles and pagination.
++
++    ``limit`` is bounded and the cursor is opaque. A malformed cursor is a client error, so it is
++    reported as ``422 INVALID_CURSOR`` instead of reaching the query.
++    """
++
++    try:
++        page = service.list_users(session, limit=limit, cursor=cursor)
++    except DomainValidationError as error:
++        raise AppError(
++            error.code,
++            error.message,
++            422,
++            {error.field or "cursor": error.message},
++        ) from error
++
++    return AdminUserListResponse(
++        items=[
++            UserResponse(
++                id=item.user.id,
++                full_name=item.user.full_name,
++                email=item.user.email,
++                roles=list(item.roles),
++                status=item.user.status,
++                created_at=item.user.created_at,
++            )
++            for item in page.items
++        ],
++        next_cursor=page.next_cursor,
++    )
+diff --git a/backend/app/modules/administration/schemas.py b/backend/app/modules/administration/schemas.py
+new file mode 100644
+index 0000000..80484a1
+--- /dev/null
++++ b/backend/app/modules/administration/schemas.py
+@@ -0,0 +1,19 @@
++"""Request and response schemas for administration endpoints.
++
++The items reuse the identity module's ``UserResponse`` because it is already the canonical safe
++view of an account: id, name, email, roles, status, and creation time, with no hash or token. A
++second copy of those fields would drift from the authentication responses.
++"""
++
++from __future__ import annotations
++
++from pydantic import BaseModel
++
++from app.modules.identity.schemas import UserResponse
++
++
++class AdminUserListResponse(BaseModel):
++    """One page of accounts plus the cursor for the next page, if any."""
++
++    items: list[UserResponse]
++    next_cursor: str | None = None
+diff --git a/backend/app/modules/administration/service.py b/backend/app/modules/administration/service.py
+new file mode 100644
+index 0000000..6519078
+--- /dev/null
++++ b/backend/app/modules/administration/service.py
+@@ -0,0 +1,74 @@
++"""Administration use cases.
++
++The administrator user list is a read-only projection: it returns accounts with their roles and
++never exposes password hashes, session tokens, or owner-application details. Authorization is
++enforced by the router's role dependency; this use case only applies the pagination rules.
++"""
++
++from __future__ import annotations
++
++import logging
++from dataclasses import dataclass
++
++from sqlalchemy.orm import Session
++
++from app.modules.administration import repository
++from app.modules.administration.domain import (
++    DEFAULT_PAGE_LIMIT,
++    decode_cursor,
++    encode_cursor,
++    ensure_limit_is_supported,
++)
++from app.modules.identity.models import User
++
++logger = logging.getLogger(__name__)
++
++
++@dataclass(frozen=True, slots=True)
++class AdminUser:
++    """One account with the roles read from the database."""
++
++    user: User
++    roles: tuple[str, ...]
++
++
++@dataclass(frozen=True, slots=True)
++class AdminUserPage:
++    """One page of accounts and the cursor that continues the list."""
++
++    items: tuple[AdminUser, ...]
++    next_cursor: str | None
++
++
++def list_users(
++    session: Session,
++    *,
++    limit: int = DEFAULT_PAGE_LIMIT,
++    cursor: str | None = None,
++) -> AdminUserPage:
++    """Return one page of accounts, newest first.
++
++    One extra row is fetched to learn whether another page exists without a second count query.
++    The cursor is only issued when there really is more data, so a client can rely on
++    ``next_cursor is None`` meaning "the end".
++    """
++
++    ensure_limit_is_supported(limit)
++    after = decode_cursor(cursor) if cursor else None
++
++    users = repository.list_users_page(session, limit=limit + 1, after=after)
++    has_more = len(users) > limit
++    visible = users[:limit]
++
++    roles_by_user = repository.roles_for_users(session, [user.id for user in visible])
++    items = tuple(
++        AdminUser(user=user, roles=tuple(roles_by_user.get(user.id, []))) for user in visible
++    )
++
++    next_cursor = None
++    if has_more and visible:
++        last = visible[-1]
++        next_cursor = encode_cursor(last.created_at, last.id)
++
++    logger.info("admin_user_list_viewed count=%s has_more=%s", len(items), has_more)
++    return AdminUserPage(items=items, next_cursor=next_cursor)
+diff --git a/backend/app/modules/identity/models.py b/backend/app/modules/identity/models.py
+index 365d395..bb40dfb 100644
+--- a/backend/app/modules/identity/models.py
++++ b/backend/app/modules/identity/models.py
+@@ -16,7 +16,6 @@ from datetime import datetime
+ from sqlalchemy import (
+     CHAR,
+     CheckConstraint,
+-    DateTime,
+     ForeignKey,
+     Index,
+     String,
+@@ -27,7 +26,7 @@ from sqlalchemy import (
+ )
+ from sqlalchemy.orm import Mapped, mapped_column, relationship
+ 
+-from app.infrastructure.database import Base
++from app.infrastructure.database import Base, UTCDateTime
+ from app.modules.identity.domain import (
+     APPLICATION_STATUS_VALUES,
+     ROLE_VALUES,
+@@ -64,12 +63,12 @@ class User(Base):
+         server_default=UserStatus.ACTIVE.value,
+     )
+     created_at: Mapped[datetime] = mapped_column(
+-        DateTime(timezone=True),
++        UTCDateTime(),
+         nullable=False,
+         server_default=func.now(),
+     )
+     updated_at: Mapped[datetime] = mapped_column(
+-        DateTime(timezone=True),
++        UTCDateTime(),
+         nullable=False,
+         server_default=func.now(),
+         onupdate=func.now(),
+@@ -128,13 +127,13 @@ class AuthSession(Base):
+     )
+     token_hash: Mapped[str] = mapped_column(CHAR(64), nullable=False)
+     expires_at: Mapped[datetime] = mapped_column(
+-        DateTime(timezone=True),
++        UTCDateTime(),
+         nullable=False,
+         index=True,
+     )
+-    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
++    revoked_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+     created_at: Mapped[datetime] = mapped_column(
+-        DateTime(timezone=True),
++        UTCDateTime(),
+         nullable=False,
+         server_default=func.now(),
+     )
+@@ -192,18 +191,18 @@ class OwnerApplication(Base):
+         nullable=True,
+     )
+     submitted_at: Mapped[datetime] = mapped_column(
+-        DateTime(timezone=True),
++        UTCDateTime(),
+         nullable=False,
+         server_default=func.now(),
+     )
+-    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
++    reviewed_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+     created_at: Mapped[datetime] = mapped_column(
+-        DateTime(timezone=True),
++        UTCDateTime(),
+         nullable=False,
+         server_default=func.now(),
+     )
+     updated_at: Mapped[datetime] = mapped_column(
+-        DateTime(timezone=True),
++        UTCDateTime(),
+         nullable=False,
+         server_default=func.now(),
+         onupdate=func.now(),
+diff --git a/backend/app/modules/identity/service.py b/backend/app/modules/identity/service.py
+index fea92b3..4d5ab4f 100644
+--- a/backend/app/modules/identity/service.py
++++ b/backend/app/modules/identity/service.py
+@@ -89,6 +89,14 @@ class CustomerRegistration:
+     roles: tuple[str, ...]
+ 
+ 
++@dataclass(frozen=True, slots=True)
++class AdminBootstrap:
++    """The result of the first-administrator bootstrap command."""
++
++    user: User
++    roles: tuple[str, ...]
++
++
+ @dataclass(frozen=True, slots=True)
+ class Login:
+     """The result of a successful login."""
+@@ -215,10 +223,20 @@ def revoke_session(
+ 
+ 
+ def _is_duplicate_email(error: IntegrityError) -> bool:
+-    """Tell an email collision apart from other integrity failures."""
++    """Tell an email collision apart from other integrity failures.
++
++    psycopg exposes the violated constraint name on ``orig.diag``. SQLite only reports the
++    table and column in the exception message, so the message is used as a fallback rather than
++    turning a duplicate registration into a 500 on SQLite.
++    """
+ 
+     diag = getattr(error.orig, "diag", None)
+-    return getattr(diag, "constraint_name", None) == "uq_users_email"
++    constraint_name = getattr(diag, "constraint_name", None)
++    if constraint_name is not None:
++        return constraint_name == "uq_users_email"
++
++    message = str(error.orig).lower()
++    return "users.email" in message and ("unique" in message or "duplicate" in message)
+ 
+ 
+ def register_customer(
+@@ -285,6 +303,56 @@ def register_customer(
+     )
+ 
+ 
++def create_admin(
++    session: Session,
++    *,
++    full_name: str,
++    email: str,
++    password: str,
++    password_hasher: Callable[[str], str] = hash_password,
++) -> AdminBootstrap:
++    """Create an active administrator with the ``admin`` and ``customer`` roles.
++
++    This is the only path that creates an administrator without an existing administrator, and it
++    is reachable only from the administrative CLI, never from HTTP. Validation reuses the same
++    domain rules as registration, and the user plus both role rows are written in one commit, so
++    an interrupted run cannot leave a half-created account behind.
++    """
++
++    cleaned_name = normalize_full_name(full_name)
++    normalized_email = normalize_email(email)
++    validate_password(password)
++
++    if repository.get_user_by_email(session, normalized_email) is not None:
++        logger.info("admin_bootstrap_rejected reason=duplicate_email")
++        raise EmailAlreadyRegisteredError
++
++    try:
++        user = repository.create_user(
++            session,
++            full_name=cleaned_name,
++            email=normalized_email,
++            password_hash=password_hasher(password),
++            status=UserStatus.ACTIVE.value,
++        )
++        repository.add_role(session, user_id=user.id, role=Role.ADMIN)
++        repository.add_role(session, user_id=user.id, role=Role.CUSTOMER)
++        roles = tuple(repository.list_roles(session, user.id))
++        session.commit()
++    except IntegrityError as error:
++        session.rollback()
++        if _is_duplicate_email(error):
++            logger.info("admin_bootstrap_rejected reason=duplicate_email")
++            raise EmailAlreadyRegisteredError from error
++        raise
++    except Exception:
++        session.rollback()
++        raise
++
++    logger.info("admin_bootstrapped user_id=%s", user.id)
++    return AdminBootstrap(user=user, roles=roles)
++
++
+ def login(
+     session: Session,
+     *,
+diff --git a/backend/migrations/env.py b/backend/migrations/env.py
+index b3b379e..b6f564c 100644
+--- a/backend/migrations/env.py
++++ b/backend/migrations/env.py
+@@ -9,6 +9,7 @@ from __future__ import annotations
+ 
+ from alembic import context
+ from sqlalchemy import engine_from_config, pool
++from sqlalchemy.engine import make_url
+ 
+ from app.core.config import get_settings
+ from app.infrastructure.database import Base
+@@ -22,12 +23,18 @@ def _database_url() -> str:
+     return configured if configured else get_settings().database_url
+ 
+ 
++def _is_sqlite(url: str) -> bool:
++    return make_url(url).get_backend_name() == "sqlite"
++
++
+ def run_migrations_offline() -> None:
+     context.configure(
+         url=_database_url(),
+         target_metadata=Base.metadata,
+         literal_binds=True,
+         dialect_opts={"paramstyle": "named"},
++        # SQLite cannot ALTER most columns in place; batch mode recreates the table instead.
++        render_as_batch=_is_sqlite(_database_url()),
+     )
+ 
+     with context.begin_transaction():
+@@ -40,7 +47,11 @@ def run_migrations_online() -> None:
+     connectable = engine_from_config(section, prefix="sqlalchemy.", poolclass=pool.NullPool)
+ 
+     with connectable.connect() as connection:
+-        context.configure(connection=connection, target_metadata=Base.metadata)
++        context.configure(
++            connection=connection,
++            target_metadata=Base.metadata,
++            render_as_batch=connection.dialect.name == "sqlite",
++        )
+         with context.begin_transaction():
+             context.run_migrations()
+ 
+diff --git a/backend/scripts/set_admin_credentials.py b/backend/scripts/set_admin_credentials.py
+new file mode 100644
+index 0000000..64dbea4
+--- /dev/null
++++ b/backend/scripts/set_admin_credentials.py
+@@ -0,0 +1,360 @@
++#!/usr/bin/env python3
++"""Change an existing administrator's email, display name, and password.
++
++Why this script exists
++----------------------
++``python -m app.cli create-admin`` goes through the application's configuration, and that
++configuration only accepts a PostgreSQL URL (ADR-0002). A local SQLite database therefore cannot
++be opened by the normal CLI, but developers still need to correct the administrator account in
++their own SQLite file. This operator script talks to SQLite directly.
++
++What it does
++------------
++* finds exactly one account that holds the ``admin`` role (or the one you name),
++* validates the new email, name, and password with the same domain rules the application uses,
++* stores a fresh Argon2id hash with the application's default cost parameters,
++* revokes that account's active sessions, because the password changed,
++* and verifies the new password against the stored hash before committing.
++
++The password is read from the terminal (or from standard input when piped). It is never a
++command-line argument, so it does not end up in shell history or the process list.
++
++Usage (from ``backend/``, venv active)::
++
++    python scripts/set_admin_credentials.py \
++        --database beautybook.db \
++        --email motahareborna@gmail.com \
++        --full-name Motahare
++
++Add ``--current-email old@example.com`` when the database holds more than one administrator, and
++``--keep-sessions`` to leave existing sessions signed in.
++"""
++
++from __future__ import annotations
++
++import argparse
++import getpass
++import sqlite3
++import sys
++from collections.abc import Sequence
++from datetime import UTC, datetime
++from pathlib import Path
++
++# The domain rules are framework-free, so importing them here stays independent of app settings.
++BACKEND_ROOT = Path(__file__).resolve().parents[1]
++if str(BACKEND_ROOT) not in sys.path:
++    sys.path.insert(0, str(BACKEND_ROOT))
++
++from argon2 import PasswordHasher  # noqa: E402
++from argon2.exceptions import InvalidHashError, VerificationError  # noqa: E402
++
++from app.modules.identity.domain import (  # noqa: E402
++    DomainValidationError,
++    normalize_email,
++    normalize_full_name,
++    validate_password,
++)
++
++EXIT_OK = 0
++EXIT_FAILED = 1
++EXIT_USAGE = 2
++
++ADMIN_ROLE = "admin"
++
++# Ranked from most likely to least likely; the first existing file is used when --database is
++# omitted.
++DEFAULT_DATABASE_NAMES: tuple[str, ...] = (
++    "beautybook.db",
++    "beautybook.sqlite3",
++    "beautybook.sqlite",
++    "app.db",
++    "dev.db",
++)
++
++# Matches the application defaults in app.core.config so a later sign-in does not immediately
++# ask for a rehash.
++ARGON2_TIME_COST = 3
++ARGON2_MEMORY_COST = 65536
++ARGON2_PARALLELISM = 4
++
++
++class ScriptError(Exception):
++    """A failure that should be reported to the operator without a traceback."""
++
++
++def build_parser() -> argparse.ArgumentParser:
++    parser = argparse.ArgumentParser(
++        prog="set_admin_credentials.py",
++        description=(
++            "Change the email, display name, and password of an existing administrator in a "
++            "SQLite database. The password is read from standard input, never from the "
++            "command line."
++        ),
++    )
++    parser.add_argument(
++        "--database",
++        type=Path,
++        default=None,
++        help=(
++            "Path to the SQLite file. When omitted, DATABASE_URL (if it is a SQLite URL) or a "
++            "file named one of the defaults in the current directory is used: "
++            f"{', '.join(DEFAULT_DATABASE_NAMES)}."
++        ),
++    )
++    parser.add_argument(
++        "--current-email",
++        dest="current_email",
++        default=None,
++        help="Email of the administrator to change. Required when several administrators exist.",
++    )
++    parser.add_argument(
++        "--email",
++        required=True,
++        help="New email address. It is normalized to lowercase.",
++    )
++    parser.add_argument(
++        "--full-name",
++        dest="full_name",
++        required=True,
++        help="New display name (2-100 characters).",
++    )
++    parser.add_argument(
++        "--keep-sessions",
++        dest="keep_sessions",
++        action="store_true",
++        help="Do not revoke the account's existing sessions after the password change.",
++    )
++    return parser
++
++
++def resolve_database_path(explicit: Path | None) -> Path:
++    """Return the SQLite file to open, or raise when it cannot be determined."""
++
++    if explicit is not None:
++        path = explicit.expanduser()
++        if not path.is_file():
++            raise ScriptError(f"Database file not found: {path}")
++        return path
++
++    import os  # local import keeps the module import cheap
++
++    configured = os.environ.get("DATABASE_URL", "")
++    if configured.startswith("sqlite"):
++        # Accept sqlite:///relative.db, sqlite:////absolute.db, and sqlite+pysqlite:///...
++        _, _, remainder = configured.partition(":///")
++        candidate = Path(remainder)
++        if candidate.is_file():
++            return candidate
++
++    for name in DEFAULT_DATABASE_NAMES:
++        candidate = Path.cwd() / name
++        if candidate.is_file():
++            return candidate
++
++    searched = ", ".join(DEFAULT_DATABASE_NAMES)
++    raise ScriptError(
++        "Could not find the SQLite database. Pass it explicitly, for example: "
++        f"--database {searched.split(',')[0] or 'beautybook.db'}"
++    )
++
++
++def read_password() -> str:
++    """Read the new password from the terminal, or from piped standard input."""
++
++    if sys.stdin.isatty():
++        first = getpass.getpass("New administrator password: ")
++        second = getpass.getpass("Repeat the new password: ")
++        if first != second:
++            raise ScriptError("The two passwords do not match.")
++        return first
++    return sys.stdin.readline().rstrip("\r\n")
++
++
++def has_table(connection: sqlite3.Connection, name: str) -> bool:
++    row = connection.execute(
++        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
++        (name,),
++    ).fetchone()
++    return row is not None
++
++
++def find_administrators(connection: sqlite3.Connection) -> list[tuple[str, str, str]]:
++    """Return ``(id, email, full_name)`` for every account holding the admin role."""
++
++    return list(
++        connection.execute(
++            """
++            SELECT u.id, u.email, u.full_name
++            FROM users AS u
++            JOIN user_roles AS r ON r.user_id = u.id AND r.role = ?
++            ORDER BY u.email
++            """,
++            (ADMIN_ROLE,),
++        )
++    )
++
++
++def select_administrator(
++    administrators: list[tuple[str, str, str]],
++    current_email: str | None,
++) -> tuple[str, str, str]:
++    """Pick the single administrator to update, explaining any ambiguity."""
++
++    if not administrators:
++        raise ScriptError(
++            "No account holds the admin role in this database. Create one first with "
++            "'python -m app.cli create-admin'."
++        )
++
++    if current_email is not None:
++        wanted = normalize_email(current_email)
++        matches = [row for row in administrators if row[1].lower() == wanted]
++        if not matches:
++            known = ", ".join(row[1] for row in administrators)
++            raise ScriptError(f"No administrator uses {wanted}. Known administrators: {known}")
++        if len(matches) > 1:
++            raise ScriptError(f"More than one administrator uses {wanted}.")
++        return matches[0]
++
++    if len(administrators) > 1:
++        known = ", ".join(row[1] for row in administrators)
++        raise ScriptError(
++            "This database has several administrators. Choose one with --current-email. "
++            f"Known administrators: {known}"
++        )
++    return administrators[0]
++
++
++def ensure_email_is_free(
++    connection: sqlite3.Connection,
++    new_email: str,
++    user_id: str,
++) -> None:
++    """Reject a new email that another account already owns."""
++
++    row = connection.execute(
++        "SELECT id FROM users WHERE lower(email) = ? AND id <> ?",
++        (new_email, user_id),
++    ).fetchone()
++    if row is not None:
++        raise ScriptError(f"Another account already uses {new_email}.")
++
++
++def hash_new_password(password: str) -> str:
++    hasher = PasswordHasher(
++        time_cost=ARGON2_TIME_COST,
++        memory_cost=ARGON2_MEMORY_COST,
++        parallelism=ARGON2_PARALLELISM,
++    )
++    return hasher.hash(password)
++
++
++def verify_new_password(password: str, password_hash: str) -> None:
++    hasher = PasswordHasher(
++        time_cost=ARGON2_TIME_COST,
++        memory_cost=ARGON2_MEMORY_COST,
++        parallelism=ARGON2_PARALLELISM,
++    )
++    try:
++        hasher.verify(password_hash, password)
++    except (VerificationError, InvalidHashError) as error:  # pragma: no cover - defensive
++        raise ScriptError("The new password did not verify against the stored hash.") from error
++
++
++def sqlite_timestamp() -> str:
++    """Return a UTC timestamp in the layout SQLAlchemy's SQLite dialect reads back."""
++
++    return datetime.now(UTC).replace(tzinfo=None).isoformat(sep=" ")
++
++
++def run(args: argparse.Namespace) -> int:
++    database_path = resolve_database_path(args.database)
++    new_email = normalize_email(args.email)
++    new_name = normalize_full_name(args.full_name)
++    password = read_password()
++    validate_password(password)
++
++    # mode=rw makes a wrong path fail loudly instead of silently creating an empty database.
++    connection = sqlite3.connect(f"file:{database_path}?mode=rw", uri=True)
++    try:
++        if not has_table(connection, "users") or not has_table(connection, "user_roles"):
++            raise ScriptError(
++                f"{database_path} is not a BeautyBook database (expected users and user_roles "
++                "tables). Run 'alembic upgrade head' against the right file."
++            )
++
++        user_id, old_email, old_name = select_administrator(
++            find_administrators(connection),
++            args.current_email,
++        )
++        ensure_email_is_free(connection, new_email, user_id)
++
++        password_hash = hash_new_password(password)
++        timestamp = sqlite_timestamp()
++
++        connection.execute(
++            """
++            UPDATE users
++               SET email = ?, full_name = ?, password_hash = ?, updated_at = ?
++             WHERE id = ?
++            """,
++            (new_email, new_name, password_hash, timestamp, user_id),
++        )
++
++        revoked = 0
++        if not args.keep_sessions and has_table(connection, "sessions"):
++            cursor = connection.execute(
++                """
++                UPDATE sessions
++                   SET revoked_at = ?
++                 WHERE user_id = ? AND revoked_at IS NULL
++                """,
++                (timestamp, user_id),
++            )
++            revoked = cursor.rowcount
++
++        verify_new_password(password, password_hash)
++        connection.commit()
++    except sqlite3.Error as error:
++        connection.rollback()
++        raise ScriptError(
++            f"SQLite rejected the change: {error}. The database was left unchanged."
++        ) from error
++    except ScriptError:
++        connection.rollback()
++        raise
++    finally:
++        connection.close()
++
++    print(f"Updated administrator {user_id}")
++    print(f"  email:      {old_email} -> {new_email}")
++    if old_name != new_name:
++        print(f"  name:       {old_name} -> {new_name}")
++    else:
++        print(f"  name:       {new_name} (unchanged)")
++    print("  password:   replaced with a new Argon2id hash")
++    if args.keep_sessions:
++        print("  sessions:   kept (--keep-sessions)")
++    else:
++        print(f"  sessions:   {revoked} active session(s) revoked")
++    print(f"Database: {database_path}")
++    print("Sign in with the new email and password.")
++    return EXIT_OK
++
++
++def main(argv: Sequence[str] | None = None) -> int:
++    parser = build_parser()
++    args = parser.parse_args(argv)
++
++    try:
++        return run(args)
++    except DomainValidationError as error:
++        print(f"error: {error.message}", file=sys.stderr)
++        return EXIT_FAILED
++    except ScriptError as error:
++        print(f"error: {error}", file=sys.stderr)
++        return EXIT_FAILED
++
++
++if __name__ == "__main__":
++    raise SystemExit(main())
+diff --git a/backend/tests/conftest.py b/backend/tests/conftest.py
+index 6701327..98d780a 100644
+--- a/backend/tests/conftest.py
++++ b/backend/tests/conftest.py
+@@ -9,15 +9,16 @@ import pytest
+ from alembic import command
+ from alembic.config import Config
+ from fastapi.testclient import TestClient
+-from sqlalchemy import Engine, create_engine, text
++from sqlalchemy import Engine, text
+ from sqlalchemy.orm import Session, sessionmaker
+ 
+ from app.core.config import get_settings
+-from app.infrastructure.database import get_session
++from app.infrastructure.database import create_database_engine, get_session
+ from app.main import create_app
+ 
+ BACKEND_ROOT = Path(__file__).resolve().parents[1]
+-_TABLES = "owner_applications, sessions, user_roles, users"
++# Child tables first, so the same cleanup works on SQLite, which has no TRUNCATE.
++_CLEANUP_ORDER = ("owner_applications", "sessions", "user_roles", "users")
+ 
+ 
+ def _alembic_config(database_url: str) -> Config:
+@@ -80,7 +81,7 @@ def test_engine() -> Iterator[Engine]:
+     command.downgrade(config, "base")
+     command.upgrade(config, "head")
+ 
+-    engine = create_engine(test_url, pool_pre_ping=True)
++    engine = create_database_engine(test_url)
+     try:
+         yield engine
+     finally:
+@@ -91,7 +92,8 @@ def test_engine() -> Iterator[Engine]:
+ @pytest.fixture()
+ def clean_database(test_engine: Engine) -> None:
+     with test_engine.begin() as connection:
+-        connection.execute(text(f"TRUNCATE TABLE {_TABLES} CASCADE"))
++        for table in _CLEANUP_ORDER:
++            connection.execute(text(f"DELETE FROM {table}"))
+ 
+ 
+ @pytest.fixture()
+diff --git a/backend/tests/integration/test_admin_users_list.py b/backend/tests/integration/test_admin_users_list.py
+new file mode 100644
+index 0000000..ee9d0f6
+--- /dev/null
++++ b/backend/tests/integration/test_admin_users_list.py
+@@ -0,0 +1,258 @@
++"""Administrator user list: role gate, safe projection, and keyset pagination.
++
++The endpoint is administrator-only. It must never answer a caller without the ``admin`` role,
++must never expose a password hash or session token, and must page through accounts without
++skipping or repeating a row.
++"""
++
++from __future__ import annotations
++
++import uuid
++from datetime import UTC, datetime, timedelta
++
++import pytest
++from fastapi.testclient import TestClient
++from sqlalchemy.orm import Session
++
++from app.core.config import get_settings
++from app.core.security import hash_password
++from app.modules.identity.domain import Role, UserStatus
++from app.modules.identity.models import User, UserRole
++from app.modules.identity.service import create_session_for_user
++
++USERS_PATH = "/api/v1/admin/users"
++PASSWORD = "correct horse battery staple"
++BASE_TIME = datetime(2026, 11, 20, 9, 0, tzinfo=UTC)
++
++
++def unique_email(label: str) -> str:
++    return f"{label}-{uuid.uuid4().hex}@example.com"
++
++
++def create_user(
++    db_session: Session,
++    *,
++    email: str,
++    roles: tuple[Role, ...] = (Role.CUSTOMER,),
++    created_at: datetime | None = None,
++) -> User:
++    user = User(
++        full_name="Listed User",
++        email=email,
++        password_hash=hash_password(PASSWORD),
++        status=UserStatus.ACTIVE.value,
++    )
++    if created_at is not None:
++        user.created_at = created_at
++        user.updated_at = created_at
++    db_session.add(user)
++    db_session.flush()
++    for role in roles:
++        db_session.add(UserRole(user_id=user.id, role=role.value))
++    db_session.commit()
++    return user
++
++
++def sign_in(api_client: TestClient, db_session: Session, user: User) -> None:
++    _, raw_token = create_session_for_user(db_session, user)
++    db_session.commit()
++    api_client.cookies.set(get_settings().session_cookie_name, raw_token)
++
++
++def create_admin(api_client: TestClient, db_session: Session) -> User:
++    admin = create_user(
++        db_session,
++        email=unique_email("admin"),
++        roles=(Role.ADMIN, Role.CUSTOMER),
++        created_at=BASE_TIME,
++    )
++    sign_in(api_client, db_session, admin)
++    return admin
++
++
++def test_lists_accounts_newest_first_with_roles_and_no_secrets(
++    api_client: TestClient,
++    db_session: Session,
++) -> None:
++    admin = create_admin(api_client, db_session)
++    older = create_user(
++        db_session,
++        email=unique_email("older"),
++        roles=(Role.CUSTOMER,),
++        created_at=BASE_TIME + timedelta(minutes=1),
++    )
++    newer = create_user(
++        db_session,
++        email=unique_email("newer"),
++        roles=(Role.CUSTOMER, Role.SALON_OWNER),
++        created_at=BASE_TIME + timedelta(minutes=2),
++    )
++
++    response = api_client.get(USERS_PATH)
++
++    assert response.status_code == 200
++    body = response.json()
++    assert [item["id"] for item in body["items"]] == [str(newer.id), str(older.id), str(admin.id)]
++    assert body["next_cursor"] is None
++
++    by_id = {item["id"]: item for item in body["items"]}
++    assert by_id[str(admin.id)]["roles"] == ["admin", "customer"]
++    assert by_id[str(newer.id)]["roles"] == ["customer", "salon_owner"]
++    assert by_id[str(older.id)]["status"] == "active"
++    assert set(by_id[str(older.id)]) == {
++        "id",
++        "full_name",
++        "email",
++        "roles",
++        "status",
++        "created_at",
++    }
++
++    assert PASSWORD not in response.text
++    assert "password_hash" not in response.text
++    assert newer.password_hash not in response.text
++
++
++def test_pagination_returns_each_account_exactly_once(
++    api_client: TestClient,
++    db_session: Session,
++) -> None:
++    admin = create_admin(api_client, db_session)
++    created = [
++        create_user(
++            db_session,
++            email=unique_email(f"page-{index}"),
++            created_at=BASE_TIME + timedelta(minutes=index + 1),
++        )
++        for index in range(2)
++    ]
++
++    first = api_client.get(USERS_PATH, params={"limit": 2})
++    assert first.status_code == 200
++    first_body = first.json()
++    assert [item["id"] for item in first_body["items"]] == [str(created[1].id), str(created[0].id)]
++    assert first_body["next_cursor"]
++
++    second = api_client.get(USERS_PATH, params={"limit": 2, "cursor": first_body["next_cursor"]})
++    assert second.status_code == 200
++    second_body = second.json()
++    assert [item["id"] for item in second_body["items"]] == [str(admin.id)]
++    assert second_body["next_cursor"] is None
++
++    all_ids = [item["id"] for item in first_body["items"] + second_body["items"]]
++    assert len(all_ids) == len(set(all_ids)) == 3
++
++
++def test_the_default_page_size_is_bounded(
++    api_client: TestClient,
++    db_session: Session,
++) -> None:
++    create_admin(api_client, db_session)
++    for index in range(24):
++        create_user(
++            db_session,
++            email=unique_email(f"many-{index}"),
++            created_at=BASE_TIME + timedelta(seconds=index + 1),
++        )
++
++    response = api_client.get(USERS_PATH)
++
++    assert response.status_code == 200
++    body = response.json()
++    assert len(body["items"]) == 20
++    assert body["next_cursor"]
++
++
++def test_a_single_account_has_no_next_cursor(
++    api_client: TestClient,
++    db_session: Session,
++) -> None:
++    create_admin(api_client, db_session)
++
++    response = api_client.get(USERS_PATH, params={"limit": 1})
++    body = response.json()
++
++    assert response.status_code == 200
++    assert len(body["items"]) == 1
++    assert body["next_cursor"] is None
++
++
++def test_a_non_admin_is_forbidden(
++    api_client: TestClient,
++    db_session: Session,
++) -> None:
++    customer = create_user(db_session, email=unique_email("customer"))
++    sign_in(api_client, db_session, customer)
++
++    response = api_client.get(USERS_PATH)
++
++    assert response.status_code == 403
++    assert response.json()["error"]["code"] == "FORBIDDEN"
++
++
++def test_a_salon_owner_is_forbidden(
++    api_client: TestClient,
++    db_session: Session,
++) -> None:
++    owner = create_user(
++        db_session,
++        email=unique_email("owner"),
++        roles=(Role.CUSTOMER, Role.SALON_OWNER),
++    )
++    sign_in(api_client, db_session, owner)
++
++    assert api_client.get(USERS_PATH).status_code == 403
++
++
++def test_an_unauthenticated_request_is_401(api_client: TestClient) -> None:
++    response = api_client.get(USERS_PATH)
++
++    assert response.status_code == 401
++    assert response.json()["error"]["code"] == "UNAUTHENTICATED"
++
++
++def test_an_invalid_cursor_is_rejected(
++    api_client: TestClient,
++    db_session: Session,
++) -> None:
++    create_admin(api_client, db_session)
++
++    response = api_client.get(USERS_PATH, params={"cursor": "not-a-real-cursor"})
++
++    assert response.status_code == 422
++    error = response.json()["error"]
++    assert error["code"] == "INVALID_CURSOR"
++    assert "cursor" in error["fields"]
++
++
++@pytest.mark.parametrize("params", [{"limit": 0}, {"limit": 101}])
++def test_a_page_size_outside_the_range_is_rejected(
++    api_client: TestClient,
++    db_session: Session,
++    params: dict[str, int],
++) -> None:
++    create_admin(api_client, db_session)
++
++    response = api_client.get(USERS_PATH, params=params)
++
++    assert response.status_code == 422
++    assert response.json()["error"]["code"] == "VALIDATION_ERROR"
++
++
++def test_a_role_granted_later_appears_on_the_next_request(
++    api_client: TestClient,
++    db_session: Session,
++) -> None:
++    create_admin(api_client, db_session)
++    customer = create_user(db_session, email=unique_email("promoted"))
++
++    before = api_client.get(USERS_PATH).json()
++    roles_before = next(item for item in before["items"] if item["id"] == str(customer.id))["roles"]
++    assert roles_before == ["customer"]
++
++    db_session.add(UserRole(user_id=customer.id, role=Role.SALON_OWNER.value))
++    db_session.commit()
++
++    after = api_client.get(USERS_PATH).json()
++    roles_after = next(item for item in after["items"] if item["id"] == str(customer.id))["roles"]
++    assert roles_after == ["customer", "salon_owner"]
+diff --git a/backend/tests/integration/test_cli_create_admin.py b/backend/tests/integration/test_cli_create_admin.py
+new file mode 100644
+index 0000000..b5d9053
+--- /dev/null
++++ b/backend/tests/integration/test_cli_create_admin.py
+@@ -0,0 +1,119 @@
++"""First-administrator bootstrap: one active admin with the admin and customer roles.
++
++The bootstrap command is the only path that creates an administrator without an existing
++administrator. It must be atomic, must refuse a duplicate email, and must never store or log the
++plain password. These tests run against the migrated test database.
++"""
++
++from __future__ import annotations
++
++import pytest
++from sqlalchemy import func, select
++from sqlalchemy.orm import Session
++
++from app.core.security import verify_password
++from app.modules.identity import repository, service
++from app.modules.identity.domain import DomainValidationError, UserStatus
++from app.modules.identity.models import User, UserRole
++
++ADMIN_EMAIL = "admin@beautybook.com"
++ADMIN_PASSWORD = "bootstrap-password-1"
++
++
++def count_rows(session: Session, model: type[User] | type[UserRole]) -> int:
++    return session.scalar(select(func.count()).select_from(model)) or 0
++
++
++def test_creates_an_active_admin_with_admin_and_customer_roles(db_session: Session) -> None:
++    result = service.create_admin(
++        db_session,
++        full_name="Site Administrator",
++        email=ADMIN_EMAIL,
++        password=ADMIN_PASSWORD,
++    )
++
++    user = repository.get_user_by_email(db_session, ADMIN_EMAIL)
++    assert user is not None
++    assert user.id == result.user.id
++    assert user.status == UserStatus.ACTIVE.value
++    assert user.full_name == "Site Administrator"
++    assert sorted(repository.list_roles(db_session, user.id)) == ["admin", "customer"]
++    assert result.roles == ("admin", "customer")
++
++
++def test_the_password_is_hashed_with_argon2id(db_session: Session) -> None:
++    service.create_admin(
++        db_session,
++        full_name="Site Administrator",
++        email=ADMIN_EMAIL,
++        password=ADMIN_PASSWORD,
++    )
++
++    user = repository.get_user_by_email(db_session, ADMIN_EMAIL)
++    assert user is not None
++    assert user.password_hash != ADMIN_PASSWORD
++    assert user.password_hash.startswith("$argon2id$")
++    assert verify_password(ADMIN_PASSWORD, user.password_hash) is True
++
++
++def test_the_email_is_normalized(db_session: Session) -> None:
++    service.create_admin(
++        db_session,
++        full_name="Site Administrator",
++        email="  ADMIN@BeautyBook.COM ",
++        password=ADMIN_PASSWORD,
++    )
++
++    assert repository.get_user_by_email(db_session, ADMIN_EMAIL) is not None
++
++
++def test_a_duplicate_email_is_refused_without_changing_data(db_session: Session) -> None:
++    service.create_admin(
++        db_session,
++        full_name="Site Administrator",
++        email=ADMIN_EMAIL,
++        password=ADMIN_PASSWORD,
++    )
++    users_before = count_rows(db_session, User)
++    roles_before = count_rows(db_session, UserRole)
++
++    with pytest.raises(service.EmailAlreadyRegisteredError):
++        service.create_admin(
++            db_session,
++            full_name="Someone Else",
++            email=ADMIN_EMAIL.upper(),
++            password="another-password-2",
++        )
++
++    db_session.expire_all()
++    user = repository.get_user_by_email(db_session, ADMIN_EMAIL)
++    assert user is not None
++    assert user.full_name == "Site Administrator"
++    assert count_rows(db_session, User) == users_before
++    assert count_rows(db_session, UserRole) == roles_before
++
++
++@pytest.mark.parametrize("password", ["short", " " * 20, "x" * 129])
++def test_a_password_outside_the_policy_writes_nothing(db_session: Session, password: str) -> None:
++    with pytest.raises(DomainValidationError):
++        service.create_admin(
++            db_session,
++            full_name="Site Administrator",
++            email=ADMIN_EMAIL,
++            password=password,
++        )
++
++    assert repository.get_user_by_email(db_session, ADMIN_EMAIL) is None
++    assert count_rows(db_session, User) == 0
++
++
++def test_an_invalid_email_writes_nothing(db_session: Session) -> None:
++    with pytest.raises(DomainValidationError):
++        service.create_admin(
++            db_session,
++            full_name="Site Administrator",
++            email="not-an-email",
++            password=ADMIN_PASSWORD,
++        )
++
++    assert count_rows(db_session, User) == 0
+diff --git a/backend/tests/integration/test_sqlite_support.py b/backend/tests/integration/test_sqlite_support.py
+new file mode 100644
+index 0000000..96ce52f
+--- /dev/null
++++ b/backend/tests/integration/test_sqlite_support.py
+@@ -0,0 +1,198 @@
++"""The application runs against SQLite end to end.
++
++SQLite differs from PostgreSQL in three ways that can break an otherwise correct application:
++it has no timezone-aware timestamp type, it does not enforce foreign keys unless every
++connection enables the pragma, and PySQLite refuses connections shared across threads. These
++tests apply the real Alembic migrations to a temporary file and then exercise the administrator
++bootstrap command, login, session resolution, the foreign keys, and the keyset-paginated admin
++list against it.
++"""
++
++from __future__ import annotations
++
++import io
++import sqlite3
++import uuid
++from collections.abc import Iterator
++from pathlib import Path
++
++import pytest
++from alembic import command
++from alembic.config import Config
++from sqlalchemy import Engine, func, select
++from sqlalchemy.exc import IntegrityError
++from sqlalchemy.orm import Session, sessionmaker
++
++from app.cli import main as cli_main
++from app.core.config import get_settings
++from app.core.security import verify_password
++from app.infrastructure import database
++from app.modules.administration import service as administration_service
++from app.modules.identity import repository, service
++from app.modules.identity.domain import UserStatus
++from app.modules.identity.models import User, UserRole
++
++BACKEND_ROOT = Path(__file__).resolve().parents[2]
++ADMIN_EMAIL = "motahareborna@gmail.com"
++ADMIN_NAME = "Motahare"
++PASSWORD = "sqlite-test-password-1384"
++
++
++@pytest.fixture()
++def sqlite_database(
++    tmp_path: Path,
++    monkeypatch: pytest.MonkeyPatch,
++) -> Iterator[tuple[Engine, Path]]:
++    """Create a migrated SQLite file and point the application engine at it."""
++
++    path = tmp_path / "beautybook.db"
++    url = f"sqlite+pysqlite:///{path}"
++
++    config = Config(str(BACKEND_ROOT / "alembic.ini"))
++    config.set_main_option("script_location", str(BACKEND_ROOT / "migrations"))
++    # ``%`` is an interpolation character in .ini files.
++    config.set_main_option("sqlalchemy.url", url.replace("%", "%%"))
++    command.upgrade(config, "head")
++
++    settings = get_settings()
++    monkeypatch.setattr(settings, "database_url", url)
++    monkeypatch.setattr(database, "_engine", None)
++    monkeypatch.setattr(database, "_session_factory", None)
++
++    engine = database.get_engine()
++    try:
++        yield engine, path
++    finally:
++        engine.dispose()
++
++
++def test_migrations_round_trip_on_sqlite(tmp_path: Path) -> None:
++    path = tmp_path / "migrate.db"
++    config = Config(str(BACKEND_ROOT / "alembic.ini"))
++    config.set_main_option("script_location", str(BACKEND_ROOT / "migrations"))
++    config.set_main_option("sqlalchemy.url", f"sqlite+pysqlite:///{path}")
++
++    command.upgrade(config, "head")
++    command.downgrade(config, "base")
++    command.upgrade(config, "head")
++
++    with sqlite3.connect(path) as connection:
++        tables = {
++            row[0]
++            for row in connection.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
++        }
++    assert {"users", "user_roles", "sessions", "owner_applications"} <= tables
++
++
++def bootstrap_via_cli(monkeypatch: pytest.MonkeyPatch) -> int:
++    monkeypatch.setattr("sys.stdin", io.StringIO(f"{PASSWORD}\n"))
++    return cli_main(
++        [
++            "create-admin",
++            "--email",
++            ADMIN_EMAIL,
++            "--full-name",
++            ADMIN_NAME,
++        ]
++    )
++
++
++def test_create_admin_creates_a_working_administrator_on_sqlite(
++    sqlite_database: tuple[Engine, Path],
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    engine, _ = sqlite_database
++
++    assert bootstrap_via_cli(monkeypatch) == 0
++
++    factory = sessionmaker(bind=engine, expire_on_commit=False)
++    with factory() as session:
++        user = repository.get_user_by_email(session, ADMIN_EMAIL)
++        assert user is not None
++        assert user.full_name == ADMIN_NAME
++        assert user.status == UserStatus.ACTIVE.value
++        assert repository.list_roles(session, user.id) == ["admin", "customer"]
++        assert verify_password(PASSWORD, user.password_hash)
++        # SQLite stores a naive string; the application must read it back as UTC.
++        assert user.created_at.tzinfo is not None
++
++        login = service.login(session, email=ADMIN_EMAIL, password=PASSWORD)
++        assert login.roles == ("admin", "customer")
++        assert login.auth_session.expires_at.tzinfo is not None
++
++        resolved_session, resolved_user = service.resolve_session(
++            session,
++            login.raw_session_token,
++        )
++        assert resolved_user.id == user.id
++        assert resolved_session.id == login.auth_session.id
++
++        page = administration_service.list_users(session, limit=20)
++        assert [item.user.email for item in page.items] == [ADMIN_EMAIL]
++        assert page.items[0].roles == ("admin", "customer")
++        assert page.items[0].user.created_at.tzinfo is not None
++
++
++def test_running_create_admin_twice_keeps_one_account(
++    sqlite_database: tuple[Engine, Path],
++    monkeypatch: pytest.MonkeyPatch,
++    capsys: pytest.CaptureFixture[str],
++) -> None:
++    engine, _ = sqlite_database
++
++    assert bootstrap_via_cli(monkeypatch) == 0
++    assert bootstrap_via_cli(monkeypatch) == 1
++
++    assert "already exists" in capsys.readouterr().err
++    factory = sessionmaker(bind=engine, expire_on_commit=False)
++    with factory() as session:
++        assert session.scalar(select(func.count()).select_from(User)) == 1
++
++
++def test_sqlite_enforces_the_foreign_keys_from_the_migration(
++    sqlite_database: tuple[Engine, Path],
++) -> None:
++    engine, _ = sqlite_database
++    factory = sessionmaker(bind=engine, expire_on_commit=False)
++
++    with factory() as session:
++        session.add(UserRole(user_id=uuid.uuid4(), role="admin"))
++        with pytest.raises(IntegrityError):
++            session.flush()
++        session.rollback()
++
++
++def test_the_admin_list_paginates_on_sqlite(
++    sqlite_database: tuple[Engine, Path],
++) -> None:
++    engine, _ = sqlite_database
++
++    with Session(engine, expire_on_commit=False) as session:
++        service.create_admin(
++            session,
++            full_name=ADMIN_NAME,
++            email=ADMIN_EMAIL,
++            password=PASSWORD,
++        )
++        for index in (1, 2):
++            service.register_customer(
++                session,
++                full_name=f"Customer {index}",
++                email=f"customer{index}@example.com",
++                password=PASSWORD,
++            )
++
++        first = administration_service.list_users(session, limit=2)
++        assert len(first.items) == 2
++        assert first.next_cursor is not None
++
++        second = administration_service.list_users(
++            session,
++            limit=2,
++            cursor=first.next_cursor,
++        )
++        assert len(second.items) == 1
++        assert second.next_cursor is None
++
++        seen = [item.user.id for item in (*first.items, *second.items)]
++        assert len(set(seen)) == 3
+diff --git a/backend/tests/unit/test_admin_pagination.py b/backend/tests/unit/test_admin_pagination.py
+new file mode 100644
+index 0000000..7d148a3
+--- /dev/null
++++ b/backend/tests/unit/test_admin_pagination.py
+@@ -0,0 +1,80 @@
++"""The pagination cursor is opaque, round-trips exactly, and never raises a 500."""
++
++from __future__ import annotations
++
++import uuid
++from datetime import UTC, datetime, timedelta, timezone
++
++import pytest
++
++from app.modules.administration.domain import (
++    MAX_PAGE_LIMIT,
++    decode_cursor,
++    encode_cursor,
++    ensure_limit_is_supported,
++)
++from app.modules.identity.domain import DomainValidationError
++
++USER_ID = uuid.UUID("8f14e45f-ea2f-4c1b-9b7a-1f3c2d4e5f60")
++MOMENT = datetime(2026, 11, 25, 10, 15, 30, tzinfo=UTC)
++
++
++def test_a_cursor_round_trips_the_sort_key() -> None:
++    moment, user_id = decode_cursor(encode_cursor(MOMENT, USER_ID))
++
++    assert moment == MOMENT
++    assert user_id == USER_ID
++
++
++def test_a_cursor_is_url_safe_and_opaque() -> None:
++    cursor = encode_cursor(MOMENT, USER_ID)
++
++    assert str(USER_ID) not in cursor
++    assert "=" not in cursor
++    assert cursor == cursor.strip()
++
++
++def test_an_offset_timezone_is_preserved() -> None:
++    moment = datetime(2026, 11, 25, 13, 45, tzinfo=timezone(timedelta(hours=3, minutes=30)))
++
++    decoded, _ = decode_cursor(encode_cursor(moment, USER_ID))
++
++    assert decoded == moment
++
++
++def test_a_naive_timestamp_is_encoded_as_utc() -> None:
++    decoded, _ = decode_cursor(encode_cursor(MOMENT.replace(tzinfo=None), USER_ID))
++
++    assert decoded == MOMENT
++
++
++@pytest.mark.parametrize(
++    "cursor",
++    [
++        "",
++        "not-a-cursor",
++        "!!!",
++        encode_cursor(MOMENT, USER_ID) + "extra",
++        "MjAyNi0xMS0yNVQxMDoxNTozMCswMDowMHxub3QtYS11dWlk",
++        "MjAyNi0xMS0yNVQxMDoxNTozMHxub3QtYS11dWlk",
++    ],
++)
++def test_a_malformed_cursor_is_a_client_error(cursor: str) -> None:
++    with pytest.raises(DomainValidationError) as error:
++        decode_cursor(cursor)
++
++    assert error.value.code == "INVALID_CURSOR"
++    assert error.value.field == "cursor"
++
++
++@pytest.mark.parametrize("limit", [1, MAX_PAGE_LIMIT])
++def test_supported_page_sizes_are_accepted(limit: int) -> None:
++    assert ensure_limit_is_supported(limit) == limit
++
++
++@pytest.mark.parametrize("limit", [0, -1, MAX_PAGE_LIMIT + 1])
++def test_unsupported_page_sizes_are_rejected(limit: int) -> None:
++    with pytest.raises(DomainValidationError) as error:
++        ensure_limit_is_supported(limit)
++
++    assert error.value.code == "INVALID_PAGE_LIMIT"
+diff --git a/backend/tests/unit/test_app_import.py b/backend/tests/unit/test_app_import.py
+index 42a780f..c4f9f5d 100644
+--- a/backend/tests/unit/test_app_import.py
++++ b/backend/tests/unit/test_app_import.py
+@@ -2,12 +2,16 @@
+ 
+ from __future__ import annotations
+ 
++import subprocess
+ import sys
++from pathlib import Path
+ 
+ from fastapi import FastAPI
+ 
+ from app.main import create_app
+ 
++BACKEND_ROOT = Path(__file__).resolve().parents[2]
++
+ 
+ def test_create_app_returns_a_fastapi_application() -> None:
+     app = create_app()
+@@ -19,7 +23,21 @@ def test_create_app_returns_a_fastapi_application() -> None:
+ 
+ 
+ def test_importing_the_app_does_not_load_the_cli() -> None:
+-    assert "app.cli" not in sys.modules
++    """Checked in a fresh interpreter so another test's imports cannot mask the result."""
++
++    result = subprocess.run(
++        [
++            sys.executable,
++            "-c",
++            "import app.main, sys; print('app.cli' in sys.modules)",
++        ],
++        cwd=BACKEND_ROOT,
++        capture_output=True,
++        text=True,
++        check=True,
++    )
++
++    assert result.stdout.strip() == "False"
+ 
+ 
+ def test_create_app_is_repeatable() -> None:
+diff --git a/backend/tests/unit/test_cli_create_admin_command.py b/backend/tests/unit/test_cli_create_admin_command.py
+new file mode 100644
+index 0000000..f667f19
+--- /dev/null
++++ b/backend/tests/unit/test_cli_create_admin_command.py
+@@ -0,0 +1,140 @@
++"""The create-admin command is thin: it reads the password safely and reports the outcome.
++
++These tests use a fake database session so they run without PostgreSQL. The real persistence is
++covered by ``tests/integration/test_cli_create_admin.py``.
++"""
++
++from __future__ import annotations
++
++import io
++from types import SimpleNamespace
++
++import pytest
++
++from app.cli import main
++from app.modules.identity import service
++from app.modules.identity.domain import DomainValidationError
++
++ADMIN_EMAIL = "admin@beautybook.com"
++PASSWORD = "correct horse battery staple"
++
++
++class FakeSession:
++    """Records instances so a test can prove the session is always closed."""
++
++    instances: list[FakeSession] = []
++
++    def __init__(self) -> None:
++        self.closed = False
++        FakeSession.instances.append(self)
++
++    def close(self) -> None:
++        self.closed = True
++
++
++def install_fake_database(monkeypatch: pytest.MonkeyPatch) -> None:
++    FakeSession.instances.clear()
++    monkeypatch.setattr("app.cli.get_session_factory", lambda: FakeSession)
++
++
++def install_create_admin(
++    monkeypatch: pytest.MonkeyPatch,
++    behaviour: object,
++) -> dict[str, str]:
++    """Replace the use case with a recorder and return the captured calls."""
++
++    captured: dict[str, str] = {}
++
++    def fake_create_admin(
++        session: FakeSession,
++        *,
++        full_name: str,
++        email: str,
++        password: str,
++    ) -> service.AdminBootstrap:
++        captured.update(full_name=full_name, email=email, password=password)
++        if isinstance(behaviour, Exception):
++            raise behaviour
++        return service.AdminBootstrap(
++            user=SimpleNamespace(id="user-1", email=email),  # type: ignore[arg-type]
++            roles=("admin", "customer"),
++        )
++
++    monkeypatch.setattr("app.cli.service.create_admin", fake_create_admin)
++    return captured
++
++
++def test_password_cannot_be_passed_as_an_argument() -> None:
++    with pytest.raises(SystemExit) as exit_info:
++        main(["create-admin", "--email", ADMIN_EMAIL, "--password", PASSWORD])
++
++    assert exit_info.value.code == 2
++
++
++def test_password_is_read_from_stdin_and_never_printed(
++    monkeypatch: pytest.MonkeyPatch,
++    capsys: pytest.CaptureFixture[str],
++) -> None:
++    install_fake_database(monkeypatch)
++    captured = install_create_admin(monkeypatch, behaviour=None)
++    monkeypatch.setattr("sys.stdin", io.StringIO(f"{PASSWORD}\n"))
++
++    exit_code = main(["create-admin", "--email", ADMIN_EMAIL])
++
++    output = capsys.readouterr()
++    assert exit_code == 0
++    assert captured["password"] == PASSWORD
++    assert captured["email"] == ADMIN_EMAIL
++    assert PASSWORD not in output.out
++    assert PASSWORD not in output.err
++    assert ADMIN_EMAIL in output.out
++
++
++def test_the_session_is_always_closed(monkeypatch: pytest.MonkeyPatch) -> None:
++    install_fake_database(monkeypatch)
++    install_create_admin(monkeypatch, behaviour=service.EmailAlreadyRegisteredError())
++    monkeypatch.setattr("sys.stdin", io.StringIO(f"{PASSWORD}\n"))
++
++    main(["create-admin", "--email", ADMIN_EMAIL])
++
++    assert [session.closed for session in FakeSession.instances] == [True]
++
++
++def test_a_rejected_password_returns_failure(
++    monkeypatch: pytest.MonkeyPatch,
++    capsys: pytest.CaptureFixture[str],
++) -> None:
++    install_fake_database(monkeypatch)
++    install_create_admin(
++        monkeypatch,
++        behaviour=DomainValidationError(
++            "INVALID_PASSWORD",
++            "The password must be 12-128 characters and must not be blank.",
++            "password",
++        ),
++    )
++    monkeypatch.setattr("sys.stdin", io.StringIO("short\n"))
++
++    exit_code = main(["create-admin", "--email", ADMIN_EMAIL])
++
++    assert exit_code == 1
++    assert "12-128" in capsys.readouterr().err
++
++
++def test_a_duplicate_email_returns_failure(
++    monkeypatch: pytest.MonkeyPatch,
++    capsys: pytest.CaptureFixture[str],
++) -> None:
++    install_fake_database(monkeypatch)
++    install_create_admin(monkeypatch, behaviour=service.EmailAlreadyRegisteredError())
++    monkeypatch.setattr("sys.stdin", io.StringIO(f"{PASSWORD}\n"))
++
++    exit_code = main(["create-admin", "--email", ADMIN_EMAIL])
++
++    assert exit_code == 1
++    assert "already exists" in capsys.readouterr().err
++
++
++def test_no_subcommand_prints_help(capsys: pytest.CaptureFixture[str]) -> None:
++    assert main([]) == 2
++    assert "create-admin" in capsys.readouterr().out
+diff --git a/backend/tests/unit/test_config.py b/backend/tests/unit/test_config.py
+index 6633a59..c349034 100644
+--- a/backend/tests/unit/test_config.py
++++ b/backend/tests/unit/test_config.py
+@@ -1,4 +1,4 @@
+-"""Configuration must fail clearly and provide safe defaults."""
++"""Configuration accepts PostgreSQL and SQLite, and rejects every other scheme."""
+ 
+ from __future__ import annotations
+ 
+@@ -22,9 +22,28 @@ def test_database_url_is_required(monkeypatch: pytest.MonkeyPatch) -> None:
+         Settings(_env_file=None)
+ 
+ 
+-def test_non_postgresql_database_url_is_rejected() -> None:
++def test_unsupported_database_scheme_is_rejected() -> None:
+     with pytest.raises(ValidationError, match=r"postgresql\+psycopg"):
+-        make_settings(database_url="sqlite:///beautybook.db")
++        make_settings(database_url="mysql://user:secret@127.0.0.1/beautybook")
++
++
++@pytest.mark.parametrize(
++    "url",
++    [
++        "sqlite:///beautybook.db",
++        "sqlite+pysqlite:///./beautybook.db",
++        "sqlite+pysqlite:////absolute/path/beautybook.db",
++        "sqlite+pysqlite:///:memory:",
++    ],
++)
++def test_sqlite_database_urls_are_supported(url: str) -> None:
++    assert make_settings(database_url=url).database_url == url
++
++
++def test_sqlite_test_database_url_is_supported() -> None:
++    settings = make_settings(test_database_url="sqlite+pysqlite:///./beautybook_test.db")
++
++    assert settings.test_database_url == "sqlite+pysqlite:///./beautybook_test.db"
+ 
+ 
+ def test_invalid_app_env_is_rejected() -> None:
+@@ -62,7 +81,9 @@ def test_session_ttl_is_bounded(ttl: int) -> None:
+         make_settings(session_ttl_days=ttl)
+ 
+ 
+-def test_test_database_url_is_optional_but_validated() -> None:
++def test_test_database_url_is_optional_but_validated(monkeypatch: pytest.MonkeyPatch) -> None:
++    monkeypatch.delenv("TEST_DATABASE_URL", raising=False)
++
+     assert make_settings().test_database_url is None
+ 
+     with pytest.raises(ValidationError, match=r"postgresql\+psycopg"):
+diff --git a/backend/tests/unit/test_duplicate_email_error.py b/backend/tests/unit/test_duplicate_email_error.py
+new file mode 100644
+index 0000000..e658441
+--- /dev/null
++++ b/backend/tests/unit/test_duplicate_email_error.py
+@@ -0,0 +1,45 @@
++"""A duplicate email is recognized on both supported database drivers.
++
++psycopg names the violated constraint on ``orig.diag``; SQLite only puts the table and column in
++the exception message. Registration must map both to a 409, not a 500.
++"""
++
++from __future__ import annotations
++
++import sqlite3
++
++from sqlalchemy.exc import IntegrityError
++
++from app.modules.identity.service import _is_duplicate_email
++
++
++def integrity_error(original: BaseException) -> IntegrityError:
++    return IntegrityError("INSERT INTO users ...", {}, original)
++
++
++def test_postgres_unique_email_violation_is_detected() -> None:
++    class Diagnostics:
++        constraint_name = "uq_users_email"
++
++    class OriginalError(Exception):
++        diag = Diagnostics()
++
++    assert _is_duplicate_email(integrity_error(OriginalError("duplicate key value")))
++
++
++def test_sqlite_unique_email_violation_is_detected() -> None:
++    error = sqlite3.IntegrityError("UNIQUE constraint failed: users.email")
++
++    assert _is_duplicate_email(integrity_error(error))
++
++
++def test_a_different_sqlite_unique_violation_is_not_an_email_collision() -> None:
++    error = sqlite3.IntegrityError("UNIQUE constraint failed: sessions.token_hash")
++
++    assert not _is_duplicate_email(integrity_error(error))
++
++
++def test_a_foreign_key_violation_is_not_an_email_collision() -> None:
++    error = sqlite3.IntegrityError("FOREIGN KEY constraint failed")
++
++    assert not _is_duplicate_email(integrity_error(error))
+diff --git a/backend/tests/unit/test_set_admin_credentials_script.py b/backend/tests/unit/test_set_admin_credentials_script.py
+new file mode 100644
+index 0000000..26082cc
+--- /dev/null
++++ b/backend/tests/unit/test_set_admin_credentials_script.py
+@@ -0,0 +1,250 @@
++"""The SQLite operator script changes the administrator account and nothing else.
++
++These tests build a throwaway SQLite file with the columns the script touches, run the script as
++an operator would (through a subprocess, with the password on standard input), and inspect the
++result. They do not import the application settings, which is the point of the script.
++"""
++
++from __future__ import annotations
++
++import sqlite3
++import subprocess
++import sys
++import uuid
++from pathlib import Path
++
++import pytest
++from argon2 import PasswordHasher
++
++SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "set_admin_credentials.py"
++
++OLD_PASSWORD_HASH = "argon2id$v=19$m=65536,t=3,p=4$placeholder$placeholder"
++NEW_PASSWORD = "AdminBootstrap!1384"
++
++SCHEMA = """
++CREATE TABLE users (
++    id VARCHAR(32) PRIMARY KEY,
++    full_name VARCHAR(100) NOT NULL,
++    email VARCHAR(254) NOT NULL,
++    password_hash VARCHAR(255) NOT NULL,
++    status VARCHAR(20) NOT NULL DEFAULT 'active',
++    created_at DATETIME NOT NULL,
++    updated_at DATETIME NOT NULL
++);
++CREATE TABLE user_roles (
++    user_id VARCHAR(32) NOT NULL,
++    role VARCHAR(20) NOT NULL,
++    PRIMARY KEY (user_id, role)
++);
++CREATE TABLE sessions (
++    id VARCHAR(32) PRIMARY KEY,
++    user_id VARCHAR(32) NOT NULL,
++    token_hash VARCHAR(64) NOT NULL,
++    expires_at DATETIME NOT NULL,
++    revoked_at DATETIME,
++    created_at DATETIME NOT NULL
++);
++"""
++
++
++@pytest.fixture()
++def database(tmp_path: Path) -> Path:
++    path = tmp_path / "beautybook.db"
++    with sqlite3.connect(path) as connection:
++        connection.executescript(SCHEMA)
++        connection.execute(
++            "INSERT INTO users (id, full_name, email, password_hash, created_at, updated_at)"
++            " VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
++            ("admin-1", "Site Administrator", "admin@beautybook.com", OLD_PASSWORD_HASH),
++        )
++        connection.execute("INSERT INTO user_roles (user_id, role) VALUES ('admin-1', 'admin')")
++        connection.execute("INSERT INTO user_roles (user_id, role) VALUES ('admin-1', 'customer')")
++        connection.execute(
++            "INSERT INTO sessions (id, user_id, token_hash, expires_at, created_at)"
++            " VALUES (?, 'admin-1', ?, '2030-01-01 00:00:00', CURRENT_TIMESTAMP)",
++            (uuid.uuid4().hex, "a" * 64),
++        )
++    return path
++
++
++def run_script(
++    database: Path, *arguments: str, password: str = NEW_PASSWORD
++) -> subprocess.CompletedProcess[str]:
++    return subprocess.run(
++        [
++            sys.executable,
++            str(SCRIPT),
++            "--database",
++            str(database),
++            *arguments,
++        ],
++        input=password + "\n",
++        capture_output=True,
++        text=True,
++        check=False,
++    )
++
++
++def read_admin(database: Path) -> tuple[str, str, str]:
++    with sqlite3.connect(database) as connection:
++        row = connection.execute(
++            "SELECT email, full_name, password_hash FROM users WHERE id = 'admin-1'"
++        ).fetchone()
++    assert row is not None
++    return str(row[0]), str(row[1]), str(row[2])
++
++
++def test_updates_email_name_and_password(database: Path) -> None:
++    result = run_script(
++        database,
++        "--email",
++        "MotahareBorna@gmail.com ",
++        "--full-name",
++        "Motahare",
++    )
++
++    assert result.returncode == 0, result.stderr
++    email, name, password_hash = read_admin(database)
++    assert email == "motahareborna@gmail.com"
++    assert name == "Motahare"
++    assert password_hash != OLD_PASSWORD_HASH
++    assert PasswordHasher().verify(password_hash, NEW_PASSWORD) is True
++    assert "motahareborna@gmail.com" in result.stdout
++
++
++def test_revokes_active_sessions_and_keeps_the_roles(database: Path) -> None:
++    result = run_script(database, "--email", "new@example.com", "--full-name", "New Name")
++    assert result.returncode == 0, result.stderr
++
++    with sqlite3.connect(database) as connection:
++        revoked = connection.execute(
++            "SELECT revoked_at FROM sessions WHERE user_id = 'admin-1'"
++        ).fetchall()
++        roles = connection.execute(
++            "SELECT role FROM user_roles WHERE user_id = 'admin-1' ORDER BY role"
++        ).fetchall()
++
++    assert len(revoked) == 1
++    assert revoked[0][0] is not None
++    assert [row[0] for row in roles] == ["admin", "customer"]
++
++
++def test_keep_sessions_leaves_them_signed_in(database: Path) -> None:
++    result = run_script(
++        database,
++        "--email",
++        "new@example.com",
++        "--full-name",
++        "New Name",
++        "--keep-sessions",
++    )
++
++    assert result.returncode == 0, result.stderr
++    with sqlite3.connect(database) as connection:
++        revoked_at = connection.execute("SELECT revoked_at FROM sessions").fetchone()[0]
++    assert revoked_at is None
++
++
++def test_rejects_a_password_shorter_than_the_policy(database: Path) -> None:
++    result = run_script(
++        database,
++        "--email",
++        "new@example.com",
++        "--full-name",
++        "New Name",
++        password="short",
++    )
++
++    assert result.returncode == 1
++    assert "12-128" in result.stderr
++    assert read_admin(database) == ("admin@beautybook.com", "Site Administrator", OLD_PASSWORD_HASH)
++
++
++def test_rejects_an_invalid_email_without_writing(database: Path) -> None:
++    result = run_script(database, "--email", "not-an-email", "--full-name", "New Name")
++
++    assert result.returncode == 1
++    assert "valid email" in result.stderr
++    assert read_admin(database)[0] == "admin@beautybook.com"
++
++
++def test_rejects_an_email_owned_by_another_account(database: Path) -> None:
++    with sqlite3.connect(database) as connection:
++        connection.execute(
++            "INSERT INTO users (id, full_name, email, password_hash, created_at, updated_at)"
++            " VALUES ('customer-1', 'Customer', 'taken@example.com', ?, CURRENT_TIMESTAMP,"
++            " CURRENT_TIMESTAMP)",
++            (OLD_PASSWORD_HASH,),
++        )
++
++    result = run_script(database, "--email", "taken@example.com", "--full-name", "New Name")
++
++    assert result.returncode == 1
++    assert "already uses" in result.stderr
++    assert read_admin(database)[0] == "admin@beautybook.com"
++
++
++def test_requires_current_email_when_several_administrators_exist(database: Path) -> None:
++    with sqlite3.connect(database) as connection:
++        connection.execute(
++            "INSERT INTO users (id, full_name, email, password_hash, created_at, updated_at)"
++            " VALUES ('admin-2', 'Second Admin', 'second@beautybook.com', ?, CURRENT_TIMESTAMP,"
++            " CURRENT_TIMESTAMP)",
++            (OLD_PASSWORD_HASH,),
++        )
++        connection.execute("INSERT INTO user_roles (user_id, role) VALUES ('admin-2', 'admin')")
++
++    ambiguous = run_script(database, "--email", "new@example.com", "--full-name", "New Name")
++    assert ambiguous.returncode == 1
++    assert "--current-email" in ambiguous.stderr
++
++    chosen = run_script(
++        database,
++        "--email",
++        "new@example.com",
++        "--full-name",
++        "New Name",
++        "--current-email",
++        "second@beautybook.com",
++    )
++    assert chosen.returncode == 0, chosen.stderr
++
++    with sqlite3.connect(database) as connection:
++        first = connection.execute("SELECT email FROM users WHERE id = 'admin-1'").fetchone()[0]
++        second = connection.execute("SELECT email FROM users WHERE id = 'admin-2'").fetchone()[0]
++    assert first == "admin@beautybook.com"
++    assert second == "new@example.com"
++
++
++def test_reports_a_missing_database_file(tmp_path: Path) -> None:
++    result = subprocess.run(
++        [
++            sys.executable,
++            str(SCRIPT),
++            "--database",
++            str(tmp_path / "missing.db"),
++            "--email",
++            "new@example.com",
++            "--full-name",
++            "New Name",
++        ],
++        input=NEW_PASSWORD + "\n",
++        capture_output=True,
++        text=True,
++        check=False,
++    )
++
++    assert result.returncode == 1
++    assert "not found" in result.stderr
++    assert not (tmp_path / "missing.db").exists()
++
++
++def test_reports_a_database_without_the_expected_tables(tmp_path: Path) -> None:
++    path = tmp_path / "empty.db"
++    with sqlite3.connect(path):
++        pass
++
++    result = run_script(path, "--email", "new@example.com", "--full-name", "New Name")
++
++    assert result.returncode == 1
++    assert "not a BeautyBook database" in result.stderr
+diff --git a/docs/ARCHITECTURE.md b/docs/ARCHITECTURE.md
+index 880db1b..4e096cf 100644
+--- a/docs/ARCHITECTURE.md
++++ b/docs/ARCHITECTURE.md
+@@ -48,7 +48,7 @@ deliberately starts as a modular monolith.
+ | Validation | Pydantic v2 | Explicit request/response schemas. |
+ | ORM | SQLAlchemy 2.x | Typed mappings and explicit transactions. |
+ | Migrations | Alembic | All schema changes versioned. |
+-| Main database | PostgreSQL | Development, integration tests, and production. |
++| Main database | PostgreSQL; SQLite for a local single-operator setup (ADR-0011) | Development, integration tests, and production. |
+ | Lightweight tests | SQLite | Portable unit-level tests only. Never production. |
+ | Backend tests | pytest | Unit, integration, API, security, concurrency. |
+ | Frontend tests | Vitest + Vue Test Utils | Component and composable tests. |
+diff --git a/docs/adr/0002-database-strategy.md b/docs/adr/0002-database-strategy.md
+index 4c8ebd3..346b847 100644
+--- a/docs/adr/0002-database-strategy.md
++++ b/docs/adr/0002-database-strategy.md
+@@ -1,6 +1,7 @@
+ # ADR-0002: PostgreSQL as the Main Database, SQLite Only for Lightweight Tests
+ 
+-- **Status:** Accepted
++- **Status:** Accepted; superseded in part by [ADR-0011](0011-sqlite-support.md)
++  (SQLite is now a supported local database; PostgreSQL remains the production database)
+ - **Date:** 2026-11-18
+ - **Decision owners:** BeautyBook project owner and engineering agent
+ 
+diff --git a/docs/adr/0011-sqlite-support.md b/docs/adr/0011-sqlite-support.md
+new file mode 100644
+index 0000000..8e965bd
+--- /dev/null
++++ b/docs/adr/0011-sqlite-support.md
+@@ -0,0 +1,74 @@
++# ADR-0011: SQLite as a Supported Local Database
++
++- **Status:** Accepted
++- **Date:** 2026-11-25
++- **Decision owners:** BeautyBook project owner and engineering agent
++- **Supersedes in part:** ADR-0002 (SQLite is no longer limited to lightweight tests)
++
++## Context
++
++The project owner runs BeautyBook on a single machine with a SQLite file. Until now the
++application refused every non-PostgreSQL `DATABASE_URL`, so migrations and
++`python -m app.cli create-admin` could not run against that database at all. A separate operator
++script was the only way to change an administrator, which is why the gap kept resurfacing.
++
++SQLite is genuinely weaker than PostgreSQL for this product: it has no exclusion constraints for
++booking intervals, it serialises writers, and it stores timestamps without a timezone. Those
++limits matter for the future booking feature, not for the account tables that exist today.
++
++## Decision
++
++- The application accepts two database URLs:
++  - `postgresql+psycopg://...` for production, integration tests, and concurrency tests;
++  - `sqlite+pysqlite:///...` (or `sqlite:///...`) for a local, single-operator setup.
++- The SQLite engine is configured so the application behaves the same way:
++  - `PRAGMA foreign_keys=ON` on every connection, so the migration's foreign keys and cascades
++    are enforced;
++  - `check_same_thread=False`, because synchronous FastAPI endpoints run in worker threads;
++  - `UTCDateTime` stores UTC and reads naive SQLite values back as timezone-aware UTC instants,
++    so session expiry and keyset pagination never compare naive and aware datetimes. SQLite
++    values use one-second precision, matching the migration's `CURRENT_TIMESTAMP` defaults, so a
++    cursor compares equal timestamps correctly.
++- Alembic runs in batch mode for SQLite, so a future `ALTER` recreates the table instead of
++  failing.
++- Duplicate-email detection understands both the psycopg constraint name and the SQLite
++  `UNIQUE constraint failed: users.email` message.
++- The test harness cleans tables with `DELETE` instead of PostgreSQL's `TRUNCATE ... CASCADE`.
++
++## What SQLite does not remove
++
++- PostgreSQL is still required for production and for the booking concurrency and exclusion
++  constraint tests (ADR-0003).
++- SQLite is single-writer; two simultaneous bookings are not verified by a SQLite test.
++- A SQLite deployment is a single-machine setup. It has no network concurrency guarantees.
++
++## Alternatives considered
++
++1. **Keep PostgreSQL-only and change the administrator with a standalone script.** Rejected: the
++   application itself could not migrate or run against the owner's database, which is the actual
++   problem.
++2. **Two configurations and a separate SQLite code path.** Rejected: the same models, services,
++   and CLI should run on both databases; only the engine setup differs.
++3. **SQLite everywhere, including production booking.** Rejected: it cannot provide the
++   interval exclusion constraint or the write concurrency the booking rules require.
++
++## Consequences
++
++Positive:
++
++- The owner can migrate, bootstrap an administrator, and run the API against a local file.
++- Integration tests can run without a PostgreSQL service when they do not depend on
++  PostgreSQL-only behavior.
++- Both backends share one schema and one set of domain rules.
++
++Negative and risks:
++
++- Some behavior differs subtly; `UTCDateTime`, the foreign-key pragma, and the duplicate-email
++  fallback exist only to bridge those differences.
++- A SQLite deployment must not be presented as production-equivalent for booking correctness.
++
++## References
++
++- ADR-0002, `docs/ARCHITECTURE.md` Section 12, `AGENTS.md` Section 12.
++- `backend/app/infrastructure/database.py`, `backend/app/core/config.py`,
++  `backend/migrations/env.py`.
+diff --git a/docs/adr/README.md b/docs/adr/README.md
+index 3835416..3ff1e8f 100644
+--- a/docs/adr/README.md
++++ b/docs/adr/README.md
+@@ -19,7 +19,7 @@ rather than rewriting history.
+ | ADR | Title | Status |
+ |---|---|---|
+ | [0001](0001-modular-monolith.md) | Start with a modular monolith | Accepted |
+-| [0002](0002-database-strategy.md) | PostgreSQL main, SQLite only for lightweight tests | Accepted |
++| [0002](0002-database-strategy.md) | PostgreSQL main, SQLite only for lightweight tests | Superseded in part by 0011 |
+ | [0003](0003-booking-concurrency.md) | Booking overlap prevention strategy | Proposed |
+ | [0004](0004-timezone-model.md) | UTC instants and IANA timezones | Accepted |
+ | [0005](0005-authentication-session-strategy.md) | Browser authentication and session strategy | Accepted |
+@@ -28,6 +28,7 @@ rather than rewriting history.
+ | [0008](0008-money-representation.md) | Money representation and currency scope | Accepted |
+ | [0009](0009-authorization-model.md) | Role and ownership authorization model | Accepted |
+ | [0010](0010-role-assignment.md) | Registration flows, role assignment, and administrator provisioning | Accepted |
++| [0011](0011-sqlite-support.md) | SQLite as a supported local database | Accepted |
+ 
+ ## When an ADR is required
+ 
+diff --git a/docs/features/F-001-authentication/PLAN.md b/docs/features/F-001-authentication/PLAN.md
+index 6d92266..558e9a5 100644
+--- a/docs/features/F-001-authentication/PLAN.md
++++ b/docs/features/F-001-authentication/PLAN.md
+@@ -211,6 +211,7 @@ verified, frontend builds and mounts, the test commands run, and `python -m app.
+ | Files | `app/cli.py`, `app/modules/identity/service.py`, `app/modules/identity/repository.py` |
+ | Green | `create-admin` command; interactive/stdin password; Argon2id hashing; atomic user + roles insert. |
+ | Refactor | Reuse the same user-creation service path as registration; keep the CLI thin. |
++| Status | Implemented 2026-11-25: `app/cli.py`, `identity.service.create_admin`, `tests/unit/test_cli_create_admin_command.py`, `tests/integration/test_cli_create_admin.py`. |
+ 
+ ### Step 11 - Administrator role grant
+ 
+diff --git a/docs/features/F-014-administration/PLAN.md b/docs/features/F-014-administration/PLAN.md
+new file mode 100644
+index 0000000..f9f38f6
+--- /dev/null
++++ b/docs/features/F-014-administration/PLAN.md
+@@ -0,0 +1,79 @@
++# PLAN - F-014 Administration, increment 1: administrator user list
++
++**Task:** F-014 (increment 1) | **SPEC:** `docs/features/F-014-administration/SPEC.md`
++**Status:** Implemented (2026-11-25)
++
++## 1. Ordered implementation steps (TDD)
++
++| Step | Work |
++|---|---|
++| 1 | Red: unit tests for cursor encode/decode and limit bounds in `tests/unit/test_admin_pagination.py`. |
++| 2 | Green: `administration/domain.py` — opaque base64 cursor, UTC normalization, `INVALID_CURSOR`, `INVALID_PAGE_LIMIT`. |
++| 3 | Red: integration tests in `tests/integration/test_admin_users_list.py` for ordering, roles, pagination, `401`/`403`, invalid cursor, limit bounds, secrets absent. |
++| 4 | Green: `administration/repository.py` keyset page query plus one batched role query (no N+1). |
++| 5 | Green: `administration/service.py` fetches `limit + 1` rows, issues `next_cursor` only when more data exists. |
++| 6 | Green: `administration/schemas.py`, `administration/router.py` (`GET /admin/users`, admin role dependency), mounted in `app/api/v1/router.py`. |
++| 7 | Red: frontend tests in `tests/unit/admin-users.spec.ts` and `tests/unit/router-guard.spec.ts`. |
++| 8 | Green: `services/api/admin.ts`, `stores/auth.ts`, `modules/admin/pages/AdminUsersPage.vue`, `modules/auth/pages/ForbiddenPage.vue`, router guard and routes. |
++| 9 | Refactor and documentation: Task-List, this PLAN, SPEC, README where the remaining F-001 steps are listed. |
++
++## 2. Files
++
++- `backend/app/modules/administration/{__init__,domain,repository,schemas,service,router}.py`
++- `backend/app/api/v1/router.py`
++- `backend/tests/unit/test_admin_pagination.py`
++- `backend/tests/integration/test_admin_users_list.py`
++- `frontend/src/services/api/admin.ts`, `frontend/src/services/api/auth.ts` (`me()`)
++- `frontend/src/stores/auth.ts`
++- `frontend/src/modules/admin/pages/AdminUsersPage.vue`
++- `frontend/src/modules/auth/pages/ForbiddenPage.vue`, `LoginPage.vue` (admin link)
++- `frontend/src/router/index.ts`
++- `frontend/tests/unit/admin-users.spec.ts`, `frontend/tests/unit/router-guard.spec.ts`
++
++## 3. Decisions and trade-offs
++
++- **Keyset cursor instead of offset/`page` parameters.** Offset pagination duplicates or skips
++  rows when accounts are created between requests; the cursor costs a slightly larger query but
++  keeps every row exactly once. The trade-off is that only "next" is supported. The UI needs
++  exactly that.
++- **Reuse of `identity.schemas.UserResponse`.** It is already the canonical safe account shape. A
++  duplicate schema would drift from `/auth/me` and risk exposing a new field by accident.
++- **Role check in the router dependency.** Same mechanism as F-001 Step 8, so `401` and `403`
++  stay consistent and the handler cannot run unauthorized.
++- **`/forbidden` page instead of redirecting a signed-in customer to login.** Sending a
++  signed-in user to login hides the real reason; the 403 page states it.
++- **Cursor is opaque, not signed.** It contains no secret and only reorders a query the caller is
++  already allowed to run, so signing adds no security. A malformed value is rejected.
++
++## 4. Migration and rollback
++
++None. No schema change: rollback is reverting the code.
++
++## 5. Verification
++
++| Check | Command |
++|---|---|
++| Backend lint/format/types | `ruff check .`, `ruff format --check .`, `mypy` |
++| Backend tests (PostgreSQL) | `pytest` |
++| Frontend tests | `npm run test:unit` |
++| Frontend types and build | `npm run typecheck`, `npm run build` |
++
++## 6. Risks and mitigations
++
++| Risk | Mitigation |
++|---|---|
++| PII exposure through a list endpoint | Fixed field set, no hashes or tokens, integration test asserts the exact keys |
++| N+1 role queries | One batched role query per page |
++| Unstable ordering with equal `created_at` | `id` is the tie-breaker, so the order is total |
++| Guarded UI mistaken for security | Backend test proves `403` without the role; the UI never decides access |
++
++## 7. Completion checklist
++
++- [x] SPEC and PLAN written before the implementation.
++- [x] Tests written first; each acceptance criterion has a test.
++- [x] Backend lint, format, and type checks pass.
++- [x] Backend suite passes against PostgreSQL.
++- [x] Frontend unit tests, typecheck, and build pass.
++- [x] Task-List updated.
++- [ ] Audit-log record for reading the user list (deferred to the audit-storage task in F-014).
++- [ ] Search and filters (deferred to the next F-014 increment).
+diff --git a/docs/features/F-014-administration/SPEC.md b/docs/features/F-014-administration/SPEC.md
+new file mode 100644
+index 0000000..cedd248
+--- /dev/null
++++ b/docs/features/F-014-administration/SPEC.md
+@@ -0,0 +1,141 @@
++# SPEC - F-014 Administration, increment 1: administrator user list
++
++**Task:** F-014 (increment 1)
++**Module:** `administration`
++**Status:** Implemented (2026-11-25)
++**Depends on:** F-001 (identity, sessions, roles, `require_roles`)
++
++> Scope note: the owner asked for this increment directly, before the full F-014 administration
++> scope (moderation, settings, audit log) was specified. It is read-only and reuses the existing
++> role dependency, so it adds no new authorization concept.
++
++---
++
++## 1. Problem
++
++An operator can now create the first administrator with `python -m app.cli create-admin`, but the
++platform offers no way to see the accounts that exist. Support and moderation cannot check who is
++registered, which roles an account holds, or whether an owner-applicant account is still pending.
++The only alternative today is querying the database by hand, which is unauditable and easy to get
++wrong.
++
++## 2. Objective
++
++Provide an administrator-only, read-only, paginated list of accounts with their roles and status,
++reachable from a `/admin/users` page in the frontend that no other role can open.
++
++## 3. Actors and permissions
++
++| Actor | Allowed | Not allowed |
++|---|---|---|
++| Public visitor (no session) | Nothing; `401 UNAUTHENTICATED` | Reading any account |
++| Customer | Nothing; `403 FORBIDDEN` | Reading any account |
++| Salon owner | Nothing; `403 FORBIDDEN` | Reading any account |
++| Administrator | Read one page of accounts with roles and status | Any write through this endpoint |
++| Frontend guard | Redirect a signed-out visitor to login, a non-admin to `/forbidden` | Making an authorization decision the backend would not make |
++
++The backend role check is authoritative. The router guard only decides which screen to render.
++
++## 4. In scope
++
++- `GET /api/v1/admin/users` with cursor pagination, roles, and status.
++- `adminApi.listUsers` wrapper and the auth store that the guard needs.
++- `/admin/users` page with loading, empty, success, error, and retry states, plus "load more".
++- `/forbidden` (403) page.
++- An administrator link from the login success panel to the user list.
++
++## 5. Out of scope
++
++Search and filtering, per-user detail, role grant/revoke, suspend/reactivate, edit or delete,
++CSV export, audit-log writes for reads, and any change to identity, sessions, or the schema.
++
++## 6. API contract
++
++```text
++GET /api/v1/admin/users?limit=20&cursor=<opaque>
++
++200 {
++  "items": [
++    {
++      "id": "uuid",
++      "full_name": "string",
++      "email": "string",
++      "roles": ["admin", "customer"],
++      "status": "active",
++      "created_at": "2026-11-25T10:15:30Z"
++    }
++  ],
++  "next_cursor": "opaque-or-null"
++}
++```
++
++| Case | Response |
++|---|---|
++| No session | `401 UNAUTHENTICATED` |
++| Session without `admin` | `403 FORBIDDEN` |
++| `limit` outside 1-100 | `422 VALIDATION_ERROR` |
++| Malformed `cursor` | `422 INVALID_CURSOR` |
++
++## 7. Business rules and invariants
++
++1. Ordering is `created_at` descending, then `id` descending. It is total and stable.
++2. Pagination is keyset, not offset: a page request never repeats or skips an account, even when
++   accounts are created between requests.
++3. `next_cursor` is `null` only when there is no further page.
++4. `limit` defaults to 20 and is bounded to 1-100.
++5. The cursor is opaque and contains only the sort key. It carries no personal data, and an
++   unreadable cursor is a client error, never a 500.
++6. Roles are read from `user_roles` for every request; a grant or revocation applies immediately.
++7. The response never contains `password_hash`, `token_hash`, session identifiers, or
++   owner-application content.
++8. The endpoint is read-only: no account, role, or session is modified.
++
++## 8. UI behavior
++
++- `/admin/users` requires a session and the `admin` role (`meta.requiresAuth`, `meta.roles`).
++- Signed out: redirect to `/login?redirect=/admin/users`.
++- Signed in without `admin`: `/forbidden` with a Persian explanation.
++- States: loading, empty ("هنوز هیچ کاربری ثبت نشده است."), error with a retry action, success.
++- Roles and statuses render through the existing Persian labels, never raw enum values.
++- The list shows name, email (LTR), roles, status, and membership date.
++- "نمایش کاربران بیشتر" appears only when `next_cursor` is set.
++
++## 9. Data and migration impact
++
++None. The endpoint reads existing tables and no migration is added.
++
++## 10. Security and privacy
++
++- Deny by default: the role dependency runs before the handler and before any query.
++- The list is PII-minimal: name, email, roles, status, creation time. Email is required for
++  support and identification, so it is included deliberately.
++- Logs record the page size and whether more rows exist, never an email or a cursor.
++- The cursor is opaque, so it cannot be edited into a role or status filter.
++- The frontend never stores the session or credentials; the session stays an HttpOnly cookie.
++
++## 11. Acceptance criteria
++
++| ID | Criterion |
++|---|---|
++| AC-1 | An administrator receives `200` with the accounts ordered newest first. |
++| AC-2 | `roles` contains every role of each account, sorted alphabetically. |
++| AC-3 | Walking the cursor returns every account exactly once, including when `limit` is 2. |
++| AC-4 | `next_cursor` is `null` on the last page and when fewer than `limit` rows remain. |
++| AC-5 | A customer or salon owner receives `403 FORBIDDEN`; no session receives `401`. |
++| AC-6 | No response body contains a password hash, a token, or a session id. |
++| AC-7 | `limit=0`, `limit=101`, and a malformed cursor return `422` with the documented code. |
++| AC-8 | `/admin/users` renders for an admin, redirects a signed-out visitor to login, and shows the 403 page for a customer. |
++
++## 12. Test strategy
++
++- **Unit:** cursor round-trip, offset timezone, naive timestamp, six malformed cursors, limit bounds.
++- **Integration (PostgreSQL):** ordering, roles, pagination without duplicates, default page size,
++  `401`/`403`, invalid cursor, `limit` bounds, secrets absent, immediate role visibility.
++- **Frontend unit:** list rendering with Persian labels, empty state, error plus retry, load-more
++  with the server cursor, no load-more on the last page, and the three guard outcomes.
++
++## 13. Open questions
++
++- Should the list support search, status, or role filters? Deferred to a later F-014 increment.
++- Should reading the user list write an audit record? Auditing is part of F-014; reads of PII are
++  a candidate, but the audit storage is not specified yet.
+diff --git a/docs/features/F-020-sqlite-support/PLAN.md b/docs/features/F-020-sqlite-support/PLAN.md
+new file mode 100644
+index 0000000..10b8f56
+--- /dev/null
++++ b/docs/features/F-020-sqlite-support/PLAN.md
+@@ -0,0 +1,56 @@
++# F-020 Plan: SQLite Support
++
++## Tests first (Red)
++
++1. `tests/unit/test_config.py`: SQLite URLs are accepted, unsupported schemes are still rejected.
++2. `tests/unit/test_duplicate_email_error.py`: psycopg constraint name and SQLite message are
++   both recognized.
++3. `tests/integration/test_sqlite_support.py`: migrate a temporary SQLite file, run
++   `create-admin` through the CLI, log in, resolve the session, prove foreign keys are enforced,
++   and paginate the admin list.
++
++## Implementation (Green)
++
++1. `app/core/config.py`: accept `sqlite+pysqlite://` and `sqlite://` alongside
++   `postgresql+psycopg://`; keep rejecting everything else.
++2. `app/infrastructure/database.py`:
++   - `UTCDateTime` type decorator: write UTC, read naive values back as UTC.
++   - `create_database_engine(url)`: `check_same_thread=False` and `PRAGMA foreign_keys=ON` for
++     SQLite; the application and tests both use it.
++3. `app/modules/identity/models.py`: use `UTCDateTime` for every timestamp. No schema change, so
++   migration `0001` stays as released.
++4. `app/modules/identity/service.py`: fall back to the SQLite message when psycopg's constraint
++   diagnostics are absent.
++5. `migrations/env.py`: `render_as_batch` for SQLite in online and offline mode.
++6. `tests/conftest.py`: build the test engine with `create_database_engine`; clean tables with
++   `DELETE` in child-first order.
++
++## Documentation
++
++- `docs/adr/0011-sqlite-support.md`, ADR index, and a superseded-in-part note on ADR-0002.
++- `docs/features/F-020-sqlite-support/` (this SPEC and PLAN).
++- `backend/README.md`: SQLite setup, migrations, `create-admin`, and the credential script.
++- `.env.example`: commented SQLite alternative.
++- `docs/ARCHITECTURE.md`, `AGENTS.md`, and `Task-List.md`: state the supported scope honestly.
++
++## Risks and mitigations
++
++- **Naive timestamps on SQLite** could compare incorrectly with aware values. Mitigated by
++  `UTCDateTime` and asserted in the SQLite integration test.
++- **No foreign-key enforcement** by default. Mitigated by the per-connection pragma and a test.
++- **Threaded requests** could fail with `ProgrammingError`. Mitigated by
++  `check_same_thread=False`.
++- **SQLite is not production-equivalent for booking.** Documented in the ADR; concurrency tests
++  stay on PostgreSQL.
++
++## Rollback
++
++No schema change. Reverting the configuration, engine, model type, and docs restores the
++PostgreSQL-only behavior; an existing SQLite file still opens with any SQLite client.
++
++## Completion checklist
++
++- [x] Focused SQLite and unit tests pass (23 tests).
++- [x] PostgreSQL suite passes (322 tests).
++- [x] Ruff, format, and mypy are clean.
++- [x] Documentation and change log updated.
+diff --git a/docs/features/F-020-sqlite-support/SPEC.md b/docs/features/F-020-sqlite-support/SPEC.md
+new file mode 100644
+index 0000000..1a109bf
+--- /dev/null
++++ b/docs/features/F-020-sqlite-support/SPEC.md
+@@ -0,0 +1,60 @@
++# F-020: SQLite Support and Administrator Bootstrap on SQLite
++
++- **Feature:** SQLite support for the local project database
++- **Module:** platform / identity
++- **Priority:** P1
++- **Status:** In Progress
++- **Depends on:** F-001
++- **Related ADR:** `docs/adr/0011-sqlite-support.md`
++
++## Problem and objective
++
++The owner runs the project on SQLite, but the backend rejected every non-PostgreSQL
++`DATABASE_URL`. As a result `alembic upgrade head` and `python -m app.cli create-admin` could not
++run against the owner's database, and administrator changes needed a standalone script.
++
++The objective is that the same code, models, migrations, and CLI run against SQLite with the
++same account behavior: migrations apply, `create-admin` creates the owner's administrator, login
++and sessions work, and the admin user list paginates.
++
++## In scope
++
++- Accept `sqlite+pysqlite:///...` and `sqlite:///...` in configuration.
++- Enforce foreign keys and support the thread model on SQLite.
++- Normalize timestamps so SQLite's naive datetimes read back as UTC-aware instants.
++- Enable Alembic batch mode for SQLite.
++- Recognize SQLite's duplicate-email error.
++- Make the test harness cleanup backend-agnostic.
++- Document the setup and the `create-admin` command.
++
++## Out of scope
++
++- Booking concurrency and exclusion constraints on SQLite. PostgreSQL remains required.
++- WAL mode, backups, or multi-process SQLite deployment.
++- Changing the administrator password policy or the role model.
++
++## Functional requirements
++
++1. A SQLite `DATABASE_URL` passes configuration validation; any other scheme is still rejected.
++2. `alembic upgrade head` and `alembic downgrade base` work on a SQLite file.
++3. `python -m app.cli create-admin --email ... --full-name ...` creates an active account with
++   the `admin` and `customer` roles on SQLite; the password is read from the terminal or stdin.
++4. Login, session resolution, expiry comparison, and revocation work with SQLite timestamps.
++5. A second `create-admin` with the same email fails without changing data.
++6. The foreign keys and cascades from migration `0001` are enforced.
++7. `GET /api/v1/admin/users` keyset pagination returns every account exactly once.
++8. No password or secret is written to the repository.
++
++## Acceptance criteria
++
++- `pytest tests/integration/test_sqlite_support.py` passes.
++- The configuration and duplicate-email unit tests pass.
++- `ruff check`, `ruff format --check`, and `mypy` are clean.
++- The README explains the SQLite setup and the bootstrap command.
++
++## Test strategy
++
++- Unit: configuration URL validation; duplicate-email detection for psycopg and SQLite.
++- Integration on a temporary SQLite file: migrations, CLI bootstrap, login, sessions, foreign
++  keys, pagination.
++- PostgreSQL suite continues to cover integration and concurrency behavior.
+diff --git a/frontend/src/modules/admin/pages/AdminUsersPage.vue b/frontend/src/modules/admin/pages/AdminUsersPage.vue
+new file mode 100644
+index 0000000..cd07aa0
+--- /dev/null
++++ b/frontend/src/modules/admin/pages/AdminUsersPage.vue
+@@ -0,0 +1,364 @@
++<script setup lang="ts">
++import { computed, onMounted, ref } from 'vue'
++import { RouterLink } from 'vue-router'
++
++import { roleLabels, statusLabel } from '@/modules/auth/labels'
++import { adminApi, DEFAULT_PAGE_SIZE, type AdminUser } from '@/services/api/admin'
++import { ApiError } from '@/services/api/client'
++
++const users = ref<AdminUser[]>([])
++const nextCursor = ref<string | null>(null)
++const loading = ref(false)
++const loadingMore = ref(false)
++const failed = ref(false)
++const errorText = ref('')
++const loaded = ref(false)
++
++const isEmpty = computed(() => loaded.value && users.value.length === 0)
++
++const dateFormatter = new Intl.DateTimeFormat('fa-IR', {
++  dateStyle: 'medium',
++  timeStyle: 'short',
++})
++
++function formatDate(value: string): string {
++  const parsed = new Date(value)
++  return Number.isNaN(parsed.getTime()) ? value : dateFormatter.format(parsed)
++}
++
++function errorMessage(error: unknown): string {
++  if (error instanceof ApiError) {
++    if (error.code === 'FORBIDDEN') {
++      return 'دسترسی به فهرست کاربران فقط برای مدیران مجاز است.'
++    }
++    if (error.code === 'UNAUTHENTICATED') {
++      return 'نشست شما معتبر نیست. دوباره وارد شوید.'
++    }
++    return 'دریافت فهرست کاربران ناموفق بود. دوباره تلاش کنید.'
++  }
++  return 'ارتباط با سرور برقرار نشد. اتصال خود را بررسی کنید و دوباره تلاش کنید.'
++}
++
++async function load(): Promise<void> {
++  loading.value = true
++  failed.value = false
++  try {
++    const page = await adminApi.listUsers({ limit: DEFAULT_PAGE_SIZE })
++    users.value = page.items
++    nextCursor.value = page.next_cursor
++    loaded.value = true
++  } catch (error) {
++    failed.value = true
++    errorText.value = errorMessage(error)
++  } finally {
++    loading.value = false
++  }
++}
++
++async function loadMore(): Promise<void> {
++  if (!nextCursor.value || loadingMore.value) {
++    return
++  }
++  loadingMore.value = true
++  failed.value = false
++  try {
++    const page = await adminApi.listUsers({
++      limit: DEFAULT_PAGE_SIZE,
++      cursor: nextCursor.value,
++    })
++    users.value = [...users.value, ...page.items]
++    nextCursor.value = page.next_cursor
++  } catch (error) {
++    failed.value = true
++    errorText.value = errorMessage(error)
++  } finally {
++    loadingMore.value = false
++  }
++}
++
++onMounted(load)
++</script>
++
++<template>
++  <main class="admin-page">
++    <header class="admin-header">
++      <RouterLink class="brand" to="/">BeautyBook</RouterLink>
++      <p class="eyebrow">پنل مدیریت</p>
++      <h1>کاربران</h1>
++      <p class="subtitle">
++        همهٔ حساب‌های ثبت‌شده، همراه با نقش‌ها و وضعیتشان. این صفحه فقط برای کاربران با نقش مدیر
++        در دسترس است.
++      </p>
++    </header>
++
++    <section class="card" aria-live="polite">
++      <div v-if="loading" class="state" role="status">
++        <span class="spinner" aria-hidden="true"></span>
++        در حال دریافت فهرست کاربران…
++      </div>
++
++      <div v-else-if="failed" class="alert" role="alert">
++        <p>{{ errorText }}</p>
++        <button class="retry" type="button" @click="load">تلاش دوباره</button>
++      </div>
++
++      <p v-else-if="isEmpty" class="state">هنوز هیچ کاربری ثبت نشده است.</p>
++
++      <template v-else>
++        <p class="count">{{ users.length }} کاربر نمایش داده شد.</p>
++
++        <div class="table-scroll">
++          <table>
++            <caption class="visually-hidden">
++              فهرست کاربران بیوتی‌بوک
++            </caption>
++            <thead>
++              <tr>
++                <th scope="col">نام</th>
++                <th scope="col">ایمیل</th>
++                <th scope="col">نقش‌ها</th>
++                <th scope="col">وضعیت</th>
++                <th scope="col">تاریخ عضویت</th>
++              </tr>
++            </thead>
++            <tbody>
++              <tr v-for="user in users" :key="user.id">
++                <td data-label="نام">{{ user.full_name }}</td>
++                <td data-label="ایمیل">
++                  <span dir="ltr" class="email">{{ user.email }}</span>
++                </td>
++                <td data-label="نقش‌ها">{{ roleLabels(user.roles) }}</td>
++                <td data-label="وضعیت">
++                  <span class="badge">{{ statusLabel(user.status) }}</span>
++                </td>
++                <td data-label="تاریخ عضویت">{{ formatDate(user.created_at) }}</td>
++              </tr>
++            </tbody>
++          </table>
++        </div>
++
++        <div v-if="nextCursor" class="more">
++          <button type="button" :disabled="loadingMore" @click="loadMore">
++            {{ loadingMore ? 'در حال بارگذاری…' : 'نمایش کاربران بیشتر' }}
++          </button>
++        </div>
++      </template>
++    </section>
++  </main>
++</template>
++
++<style scoped>
++.admin-page {
++  width: min(100%, var(--content-max));
++  margin-inline: auto;
++  padding: clamp(1.5rem, 4vw, 3rem) var(--space-4) var(--space-8);
++}
++
++.brand {
++  display: inline-block;
++  margin-bottom: var(--space-5);
++  color: var(--color-primary);
++  font-size: var(--text-sm);
++  font-weight: 800;
++  letter-spacing: 0.14em;
++  text-decoration: none;
++  text-transform: uppercase;
++}
++
++.eyebrow {
++  margin: 0 0 var(--space-2);
++  color: var(--color-text-muted);
++  font-size: var(--text-sm);
++  font-weight: 700;
++}
++
++.admin-header h1 {
++  margin: 0 0 var(--space-3);
++  font-size: clamp(1.6rem, 3vw, 2.1rem);
++}
++
++.subtitle {
++  max-width: 60ch;
++  margin: 0 0 var(--space-5);
++  color: var(--color-text-muted);
++  font-size: var(--text-sm);
++  line-height: 1.9;
++}
++
++.card {
++  padding: clamp(1rem, 3vw, 1.75rem);
++  background: var(--color-surface);
++  border: 1px solid var(--color-border);
++  border-radius: var(--radius-lg);
++  box-shadow: var(--shadow-sm);
++}
++
++.state {
++  display: flex;
++  align-items: center;
++  gap: var(--space-3);
++  margin: 0;
++  padding: var(--space-5);
++  color: var(--color-text-muted);
++  font-size: var(--text-sm);
++}
++
++.alert {
++  padding: var(--space-4);
++  color: #7f1d1d;
++  background: #fff1f0;
++  border: 1px solid #f3c4c0;
++  border-radius: var(--radius-md);
++}
++
++.alert p {
++  margin: 0 0 var(--space-3);
++  font-size: var(--text-sm);
++  line-height: 1.8;
++}
++
++.retry,
++.more button {
++  padding: 0.6rem var(--space-4);
++  color: #fff;
++  background: var(--color-primary);
++  border: 0;
++  border-radius: var(--radius-md);
++  font-family: inherit;
++  font-weight: 700;
++  cursor: pointer;
++}
++
++.retry:disabled,
++.more button:disabled {
++  cursor: wait;
++  opacity: 0.7;
++}
++
++.count {
++  margin: 0 0 var(--space-3);
++  color: var(--color-text-muted);
++  font-size: var(--text-sm);
++}
++
++.table-scroll {
++  overflow-x: auto;
++}
++
++table {
++  width: 100%;
++  border-collapse: collapse;
++  font-size: var(--text-sm);
++  text-align: start;
++}
++
++th,
++td {
++  padding: var(--space-2) var(--space-3);
++  border-bottom: 1px solid var(--color-border);
++  text-align: start;
++  vertical-align: top;
++}
++
++th {
++  color: var(--color-text-muted);
++  font-size: var(--text-xs);
++  font-weight: 700;
++  white-space: nowrap;
++}
++
++tbody tr:last-child td {
++  border-bottom: 0;
++}
++
++.email {
++  display: inline-block;
++  font-family: ui-monospace, 'Cascadia Code', monospace;
++  white-space: nowrap;
++}
++
++.badge {
++  padding: 0.15rem var(--space-2);
++  color: var(--color-primary-strong);
++  background: var(--color-primary-soft);
++  border-radius: 999px;
++  font-size: var(--text-xs);
++  font-weight: 700;
++}
++
++.more {
++  display: flex;
++  justify-content: center;
++  margin-top: var(--space-4);
++}
++
++/* On narrow screens the five columns become one stacked card per account. */
++@media (max-width: 640px) {
++  thead {
++    display: none;
++  }
++
++  table,
++  tbody,
++  tr,
++  td {
++    display: block;
++    width: 100%;
++  }
++
++  tr {
++    padding-block: var(--space-3);
++    border-bottom: 1px solid var(--color-border);
++  }
++
++  tbody tr:last-child {
++    border-bottom: 0;
++  }
++
++  td {
++    padding: 0.2rem 0;
++    border-bottom: 0;
++  }
++
++  td::before {
++    content: attr(data-label) ": ";
++    color: var(--color-text-muted);
++    font-size: var(--text-xs);
++  }
++
++  .email {
++    white-space: normal;
++    overflow-wrap: anywhere;
++  }
++}
++
++.visually-hidden {
++  position: absolute;
++  width: 1px;
++  height: 1px;
++  overflow: hidden;
++  clip-path: inset(50%);
++  white-space: nowrap;
++}
++
++.spinner {
++  width: 1rem;
++  height: 1rem;
++  border: 2px solid var(--color-border);
++  border-top-color: var(--color-primary);
++  border-radius: 999px;
++  animation: spin 700ms linear infinite;
++}
++
++@keyframes spin {
++  to {
++    transform: rotate(360deg);
++  }
++}
++
++@media (prefers-reduced-motion: reduce) {
++  .spinner {
++    animation-duration: 1600ms;
++  }
++}
++</style>
+diff --git a/frontend/src/modules/auth/pages/ForbiddenPage.vue b/frontend/src/modules/auth/pages/ForbiddenPage.vue
+new file mode 100644
+index 0000000..e1fc8d8
+--- /dev/null
++++ b/frontend/src/modules/auth/pages/ForbiddenPage.vue
+@@ -0,0 +1,66 @@
++<script setup lang="ts">
++import { RouterLink } from 'vue-router'
++</script>
++
++<template>
++  <main class="forbidden">
++    <section class="card" role="alert">
++      <p class="code">۴۰۳</p>
++      <h1>دسترسی به این صفحه مجاز نیست</h1>
++      <p class="text">
++        این صفحه فقط برای کاربران با نقش مدیر در دسترس است. اگر فکر می‌کنید اشتباهی رخ داده، با
++        پشتیبانی تماس بگیرید.
++      </p>
++      <RouterLink class="link" to="/login">بازگشت به صفحهٔ ورود</RouterLink>
++    </section>
++  </main>
++</template>
++
++<style scoped>
++.forbidden {
++  display: grid;
++  min-height: 100vh;
++  padding: var(--space-5);
++  place-items: center;
++  background: var(--color-bg);
++}
++
++.card {
++  width: min(100%, 30rem);
++  padding: clamp(1.5rem, 4vw, 2.5rem);
++  text-align: center;
++  background: var(--color-surface);
++  border: 1px solid var(--color-border);
++  border-radius: var(--radius-lg);
++  box-shadow: var(--shadow-md);
++}
++
++.code {
++  margin: 0 0 var(--space-2);
++  color: var(--color-primary);
++  font-size: var(--text-2xl);
++  font-weight: 800;
++}
++
++h1 {
++  margin: 0 0 var(--space-3);
++  font-size: var(--text-xl);
++}
++
++.text {
++  margin: 0 0 var(--space-5);
++  color: var(--color-text-muted);
++  font-size: var(--text-sm);
++  line-height: 1.9;
++}
++
++.link {
++  display: inline-block;
++  padding: 0.65rem var(--space-4);
++  color: #fff;
++  background: var(--color-primary);
++  border-radius: var(--radius-md);
++  font-weight: 700;
++  text-decoration: none;
++}
++</style>
+diff --git a/frontend/src/modules/auth/pages/LoginPage.vue b/frontend/src/modules/auth/pages/LoginPage.vue
+index e7f84db..737867f 100644
+--- a/frontend/src/modules/auth/pages/LoginPage.vue
++++ b/frontend/src/modules/auth/pages/LoginPage.vue
+@@ -26,6 +26,7 @@ const formError = ref('')
+ const submitting = ref(false)
+ 
+ const firstName = computed(() => user.value?.full_name.trim().split(/\s+/)[0] ?? '')
++const isAdmin = computed(() => user.value?.roles.includes('admin') ?? false)
+ 
+ function clearErrors(): void {
+   errors.email = ''
+@@ -140,7 +141,10 @@ async function submit(): Promise<void> {
+         </div>
+       </dl>
+ 
+-      <p class="success-note">داشبورد حساب در مرحلهٔ بعدی فرانت‌اند اضافه می‌شود.</p>
++      <p v-if="isAdmin" class="success-note">
++        <RouterLink class="admin-link" to="/admin/users">ورود به پنل مدیریت کاربران</RouterLink>
++      </p>
++      <p v-else class="success-note">داشبورد حساب در مرحلهٔ بعدی فرانت‌اند اضافه می‌شود.</p>
+     </section>
+ 
+     <template v-else>
+@@ -323,6 +327,16 @@ async function submit(): Promise<void> {
+   margin: 0 !important;
+ }
+ 
++.admin-link {
++  display: inline-block;
++  padding: 0.65rem var(--space-4);
++  color: #fff;
++  background: var(--color-primary);
++  border-radius: var(--radius-md);
++  font-weight: 700;
++  text-decoration: none;
++}
++
+ @keyframes spin {
+   to {
+     transform: rotate(360deg);
+diff --git a/frontend/src/router/index.ts b/frontend/src/router/index.ts
+index c0379c6..012eb3c 100644
+--- a/frontend/src/router/index.ts
++++ b/frontend/src/router/index.ts
+@@ -1,15 +1,52 @@
+ import { createRouter, createWebHistory } from 'vue-router'
+ 
++import { useAuthStore } from '@/stores/auth'
+ import LoginPage from '@/modules/auth/pages/LoginPage.vue'
+ import RegisterCustomerPage from '@/modules/auth/pages/RegisterCustomerPage.vue'
+ 
++const routes = [
++  { path: '/', redirect: { name: 'login' } },
++  { path: '/login', name: 'login', component: LoginPage },
++  { path: '/register', name: 'register', component: RegisterCustomerPage },
++  {
++    path: '/admin/users',
++    name: 'admin-users',
++    component: () => import('@/modules/admin/pages/AdminUsersPage.vue'),
++    meta: { requiresAuth: true, roles: ['admin'] },
++  },
++  { path: '/forbidden', name: 'forbidden', component: () => import('@/modules/auth/pages/ForbiddenPage.vue') },
++]
++
+ const router = createRouter({
+   history: createWebHistory(import.meta.env.BASE_URL),
+-  routes: [
+-    { path: '/', redirect: { name: 'login' } },
+-    { path: '/login', name: 'login', component: LoginPage },
+-    { path: '/register', name: 'register', component: RegisterCustomerPage },
+-  ],
++  routes,
++})
++
++/**
++ * Authentication and role gate for protected routes.
++ *
++ * The backend re-checks both the session and the role on every request, so this guard only
++ * decides what to render: an unauthenticated visitor is sent to login with a safe return path,
++ * and a signed-in user without the required role sees the 403 page.
++ */
++router.beforeEach(async (to) => {
++  if (!to.meta.requiresAuth) {
++    return true
++  }
++
++  const auth = useAuthStore()
++  await auth.ensureLoaded()
++
++  if (!auth.user) {
++    return { name: 'login', query: { redirect: to.fullPath } }
++  }
++
++  const requiredRoles = (to.meta.roles as string[] | undefined) ?? []
++  if (requiredRoles.length > 0 && !requiredRoles.some((role) => auth.hasRole(role))) {
++    return { name: 'forbidden' }
++  }
++
++  return true
+ })
+ 
+ export default router
+diff --git a/frontend/src/services/api/admin.ts b/frontend/src/services/api/admin.ts
+new file mode 100644
+index 0000000..e04b9f1
+--- /dev/null
++++ b/frontend/src/services/api/admin.ts
+@@ -0,0 +1,31 @@
++import type { AuthUser } from './auth'
++import { api } from './client'
++
++/** The administrator list shows the same safe account shape as `/auth/me`. */
++export type AdminUser = AuthUser
++
++export interface AdminUserPage {
++  items: AdminUser[]
++  /** Opaque cursor for the next page; `null` means this is the last page. */
++  next_cursor: string | null
++}
++
++export interface ListUsersOptions {
++  limit?: number
++  cursor?: string | null
++}
++
++export const DEFAULT_PAGE_SIZE = 20
++
++export const adminApi = {
++  /** Admin-only: the server answers 401 when signed out and 403 without the `admin` role. */
++  listUsers({ limit = DEFAULT_PAGE_SIZE, cursor = null }: ListUsersOptions = {}): Promise<
++    AdminUserPage
++  > {
++    const params = new URLSearchParams({ limit: String(limit) })
++    if (cursor) {
++      params.set('cursor', cursor)
++    }
++    return api.get<AdminUserPage>(`/admin/users?${params.toString()}`)
++  },
++}
+diff --git a/frontend/src/services/api/auth.ts b/frontend/src/services/api/auth.ts
+index 1ffa846..c223825 100644
+--- a/frontend/src/services/api/auth.ts
++++ b/frontend/src/services/api/auth.ts
+@@ -28,4 +28,9 @@ export const authApi = {
+   login(payload: LoginPayload): Promise<AuthUser> {
+     return api.post<AuthUser>('/auth/login', payload)
+   },
++
++  /** The signed-in user, resolved from the HttpOnly session cookie by the server. */
++  me(): Promise<AuthUser> {
++    return api.get<AuthUser>('/auth/me')
++  },
+ }
+diff --git a/frontend/src/stores/auth.ts b/frontend/src/stores/auth.ts
+new file mode 100644
+index 0000000..91c963d
+--- /dev/null
++++ b/frontend/src/stores/auth.ts
+@@ -0,0 +1,51 @@
++/**
++ * The signed-in user, shared by the router guard and the screens.
++ *
++ * The session itself lives in an HttpOnly cookie, so the only client state is the user the
++ * server returns from `GET /auth/me`. Roles are re-read from the backend on every load; the
++ * frontend never decides what the server would allow.
++ */
++
++import { defineStore } from 'pinia'
++import { ref } from 'vue'
++
++import { authApi, type AuthUser } from '@/services/api/auth'
++
++export const useAuthStore = defineStore('auth', () => {
++  const user = ref<AuthUser | null>(null)
++  const loaded = ref(false)
++
++  let pending: Promise<void> | null = null
++
++  async function load(): Promise<void> {
++    try {
++      user.value = await authApi.me()
++    } catch {
++      // A missing or rejected session means "not signed in"; the guard sends the user to login.
++      user.value = null
++    }
++  }
++
++  /** Load the current user once per page load, even if several guards ask for it at once. */
++  async function ensureLoaded(): Promise<void> {
++    if (loaded.value) {
++      return
++    }
++    pending ??= load().finally(() => {
++      loaded.value = true
++      pending = null
++    })
++    return pending
++  }
++
++  function hasRole(role: string): boolean {
++    return user.value?.roles.includes(role) ?? false
++  }
++
++  function setUser(next: AuthUser | null): void {
++    user.value = next
++    loaded.value = true
++  }
++
++  return { user, loaded, load, ensureLoaded, hasRole, setUser }
++})
+diff --git a/frontend/tests/unit/admin-users.spec.ts b/frontend/tests/unit/admin-users.spec.ts
+new file mode 100644
+index 0000000..f22a22a
+--- /dev/null
++++ b/frontend/tests/unit/admin-users.spec.ts
+@@ -0,0 +1,121 @@
++import { flushPromises, mount, RouterLinkStub, type VueWrapper } from '@vue/test-utils'
++import { beforeEach, describe, expect, it, vi } from 'vitest'
++
++import AdminUsersPage from '@/modules/admin/pages/AdminUsersPage.vue'
++import { adminApi, DEFAULT_PAGE_SIZE, type AdminUser } from '@/services/api/admin'
++import { ApiError } from '@/services/api/client'
++
++vi.mock('@/services/api/admin', async () => {
++  const actual = await vi.importActual<typeof import('@/services/api/admin')>('@/services/api/admin')
++  return { ...actual, adminApi: { listUsers: vi.fn() } }
++})
++
++const listUsersMock = vi.mocked(adminApi.listUsers)
++
++const ADMIN: AdminUser = {
++  id: '8f14e45f-ea2f-4c1b-9b7a-1f3c2d4e5f60',
++  full_name: 'Mina Admin',
++  email: 'admin@beautybook.com',
++  roles: ['admin', 'customer'],
++  status: 'active',
++  created_at: '2026-11-25T10:15:30Z',
++}
++
++const OWNER: AdminUser = {
++  id: '3c59dc48-8f14-4c1b-9b7a-0f3c2d4e5f61',
++  full_name: 'Sara Owner',
++  email: 'sara@example.com',
++  roles: ['customer', 'salon_owner'],
++  status: 'pending_approval',
++  created_at: '2026-11-24T09:00:00Z',
++}
++
++function mountPage(): VueWrapper {
++  return mount(AdminUsersPage, {
++    global: { stubs: { RouterLink: RouterLinkStub } },
++  })
++}
++
++async function mountLoaded(): Promise<VueWrapper> {
++  const wrapper = mountPage()
++  await flushPromises()
++  return wrapper
++}
++
++beforeEach(() => {
++  listUsersMock.mockReset()
++})
++
++describe('admin user list page', () => {
++  it('shows each account with Persian role and status labels', async () => {
++    listUsersMock.mockResolvedValue({ items: [OWNER, ADMIN], next_cursor: null })
++
++    const wrapper = await mountLoaded()
++
++    expect(listUsersMock).toHaveBeenCalledWith({ limit: DEFAULT_PAGE_SIZE })
++    const rows = wrapper.findAll('tbody tr')
++    expect(rows).toHaveLength(2)
++    expect(rows[0]?.text()).toContain('sara@example.com')
++    expect(rows[0]?.text()).toContain('سالن‌دار')
++    expect(rows[0]?.text()).toContain('در انتظار تأیید')
++    expect(rows[1]?.text()).toContain('admin@beautybook.com')
++    expect(rows[1]?.text()).toContain('مدیر')
++
++    // Enum values stay in the API; the page renders Persian labels.
++    expect(wrapper.text()).not.toContain('salon_owner')
++    expect(wrapper.text()).not.toContain('pending_approval')
++  })
++
++  it('shows a Persian empty state when there are no accounts', async () => {
++    listUsersMock.mockResolvedValue({ items: [], next_cursor: null })
++
++    const wrapper = await mountLoaded()
++
++    expect(wrapper.text()).toContain('هنوز هیچ کاربری ثبت نشده است.')
++    expect(wrapper.find('table').exists()).toBe(false)
++  })
++
++  it('shows a Persian error state and can retry', async () => {
++    listUsersMock.mockRejectedValueOnce(new ApiError(403, 'FORBIDDEN', 'Not allowed.', {}))
++    const wrapper = await mountLoaded()
++
++    expect(wrapper.get('[role="alert"]').text()).toContain(
++      'دسترسی به فهرست کاربران فقط برای مدیران مجاز است.',
++    )
++
++    listUsersMock.mockResolvedValueOnce({ items: [ADMIN], next_cursor: null })
++    await wrapper.get('.retry').trigger('click')
++    await flushPromises()
++
++    expect(listUsersMock).toHaveBeenCalledTimes(2)
++    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
++    expect(wrapper.findAll('tbody tr')).toHaveLength(1)
++  })
++
++  it('loads the next page with the cursor from the server', async () => {
++    listUsersMock
++      .mockResolvedValueOnce({ items: [OWNER], next_cursor: 'cursor-2' })
++      .mockResolvedValueOnce({ items: [ADMIN], next_cursor: null })
++
++    const wrapper = await mountLoaded()
++    expect(wrapper.findAll('tbody tr')).toHaveLength(1)
++
++    await wrapper.get('.more button').trigger('click')
++    await flushPromises()
++
++    expect(listUsersMock).toHaveBeenLastCalledWith({
++      limit: DEFAULT_PAGE_SIZE,
++      cursor: 'cursor-2',
++    })
++    expect(wrapper.findAll('tbody tr')).toHaveLength(2)
++    expect(wrapper.find('.more').exists()).toBe(false)
++  })
++
++  it('does not offer a next page when the server says there is none', async () => {
++    listUsersMock.mockResolvedValue({ items: [ADMIN], next_cursor: null })
++
++    const wrapper = await mountLoaded()
++
++    expect(wrapper.find('.more').exists()).toBe(false)
++  })
++})
+diff --git a/frontend/tests/unit/router-guard.spec.ts b/frontend/tests/unit/router-guard.spec.ts
+new file mode 100644
+index 0000000..d2d510f
+--- /dev/null
++++ b/frontend/tests/unit/router-guard.spec.ts
+@@ -0,0 +1,81 @@
++import { createPinia, setActivePinia } from 'pinia'
++import { beforeEach, describe, expect, it, vi } from 'vitest'
++
++import router from '@/router'
++import { authApi } from '@/services/api/auth'
++import { ApiError } from '@/services/api/client'
++
++vi.mock('@/services/api/auth', () => ({
++  authApi: {
++    registerCustomer: vi.fn(),
++    login: vi.fn(),
++    me: vi.fn(),
++  },
++}))
++
++const meMock = vi.mocked(authApi.me)
++
++const ADMIN = {
++  id: '8f14e45f-ea2f-4c1b-9b7a-1f3c2d4e5f60',
++  full_name: 'Mina Admin',
++  email: 'admin@beautybook.com',
++  roles: ['admin', 'customer'],
++  status: 'active',
++  created_at: '2026-11-25T10:15:30Z',
++}
++
++const CUSTOMER = {
++  ...ADMIN,
++  id: '3c59dc48-8f14-4c1b-9b7a-0f3c2d4e5f61',
++  full_name: 'Sara Customer',
++  email: 'sara@example.com',
++  roles: ['customer'],
++}
++
++beforeEach(async () => {
++  setActivePinia(createPinia())
++  meMock.mockReset()
++  await router.replace('/login')
++})
++
++describe('admin route guard', () => {
++  it('marks the user list as an admin-only, authenticated route', () => {
++    const route = router.resolve('/admin/users')
++
++    expect(route.name).toBe('admin-users')
++    expect(route.meta.requiresAuth).toBe(true)
++    expect(route.meta.roles).toEqual(['admin'])
++  })
++
++  it('lets an administrator open the user list', async () => {
++    meMock.mockResolvedValue(ADMIN)
++
++    await router.push('/admin/users')
++
++    expect(router.currentRoute.value.name).toBe('admin-users')
++  })
++
++  it('sends a signed-out visitor to login with a return path', async () => {
++    meMock.mockRejectedValue(new ApiError(401, 'UNAUTHENTICATED', 'Authentication is required.', {}))
++
++    await router.push('/admin/users')
++
++    expect(router.currentRoute.value.name).toBe('login')
++    expect(router.currentRoute.value.query.redirect).toBe('/admin/users')
++  })
++
++  it('sends a signed-in customer to the 403 page instead of the user list', async () => {
++    meMock.mockResolvedValue(CUSTOMER)
++
++    await router.push('/admin/users')
++
++    expect(router.currentRoute.value.name).toBe('forbidden')
++  })
++
++  it('still allows the public login page without calling the API', async () => {
++    await router.push('/login')
++
++    expect(router.currentRoute.value.name).toBe('login')
++    expect(meMock).not.toHaveBeenCalled()
++  })
++})

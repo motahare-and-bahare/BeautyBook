@@ -1,0 +1,1036 @@
+diff --git a/.env.example b/.env.example
+index 3b30da5..ff7125c 100644
+--- a/.env.example
++++ b/.env.example
+@@ -9,6 +9,11 @@ DATABASE_URL=postgresql+psycopg://beautybook_app:CHANGE_ME@127.0.0.1:5432/beauty
+ # Separate database for integration tests.
+ TEST_DATABASE_URL=postgresql+psycopg://beautybook_app:CHANGE_ME@127.0.0.1:5432/beautybook_test
+ 
++# Local alternative: a single SQLite file (ADR-0011). PostgreSQL remains required for production
++# and for the booking concurrency and exclusion-constraint tests.
++# DATABASE_URL=sqlite+pysqlite:///./beautybook.db
++# TEST_DATABASE_URL=sqlite+pysqlite:///./beautybook_test.db
++
+ # Sessions (absolute lifetime in days).
+ SESSION_TTL_DAYS=7
+ # Leave unset to derive from APP_ENV. Explicit true/false overrides the derivation.
+diff --git a/AGENTS.md b/AGENTS.md
+index 7739c83..f9a20d6 100644
+--- a/AGENTS.md
++++ b/AGENTS.md
+@@ -424,10 +424,12 @@ verified with concurrent PostgreSQL integration tests before F-009 is marked Don
+ 
+ ## 12. Database and migrations
+ 
+-- PostgreSQL is the default application database for development, integration tests, and
+-  production.
+-- SQLite may be used only for fast, lightweight unit-level tests where the behavior is portable.
+-- SQLite must never be used in production.
++- PostgreSQL is the default application database for development, integration tests,
++  concurrency tests, and production.
++- SQLite is also accepted for a local, single-operator setup (ADR-0011). The engine enables
++  foreign keys and reads timestamps back as UTC, but SQLite cannot provide the booking exclusion
++  constraint or multi-writer concurrency; those tests still run on PostgreSQL.
++- SQLite must not be presented as production-equivalent for booking correctness.
+ - Use SQLAlchemy 2.x and Alembic.
+ - Every schema change needs a migration. Do not modify a released migration; add a new one.
+ - Keep migrations deterministic and review generated SQL manually.
+diff --git a/Task-List.md b/Task-List.md
+index cd03332..80710c8 100644
+--- a/Task-List.md
++++ b/Task-List.md
+@@ -80,6 +80,7 @@ For every new feature:
+ | F-017 | Reporting and operational dashboards | reporting | P2 | Deferred | F-009, F-014 | `docs/features/F-017-reporting/SPEC.md` | `docs/features/F-017-reporting/PLAN.md` |
+ | F-018 | Production readiness: security review, backups, observability, runbooks | platform | P0 | Proposed | F-001 - F-014 | `docs/features/F-018-production-readiness/SPEC.md` | `docs/features/F-018-production-readiness/PLAN.md` |
+ | F-019 | Persian localization and RTL layout for the login and customer-registration screens (copy, `dir="rtl"`, Persian font stack) | frontend | P1 | Done | F-001 | `docs/features/F-019-persian-rtl-auth/SPEC.md` | `docs/features/F-019-persian-rtl-auth/PLAN.md` |
++| F-020 | SQLite support: configuration, engine, UTC timestamps, migrations, `create-admin` bootstrap, tests, and documentation | platform | P1 | Done | F-001 | `docs/features/F-020-sqlite-support/SPEC.md` | `docs/features/F-020-sqlite-support/PLAN.md` |
+ 
+ ### Notes on task IDs
+ 
+@@ -202,4 +203,5 @@ owner may exist.
+ | 2026-11-20 | F-019 implemented with TDD: the login and customer-registration screens are now Persian and right to left. `index.html` declares `lang="fa" dir="rtl"`; the font stack prefers Vazirmatn then Persian-capable system fonts; all headings, labels, hints, buttons, status/role labels and frontend error messages are Persian; backend field errors are mapped to Persian text; email and password inputs keep `dir="ltr"`. No dependency was added. 25 frontend tests pass; typecheck and production build clean; a live browser check confirmed `lang=fa`, `dir=rtl`, Persian validation and duplicate-email messages, and Persian success panels. |
+ | 2026-11-25 | F-014 increment 1 implemented with TDD: administrator-only `GET /api/v1/admin/users` with keyset cursor pagination (`limit` 1-100, default 20), roles read per request, the canonical safe account projection, and the documented `401`/`403`/`422` errors. Frontend adds the `/admin/users` page (loading, empty, error, retry, load-more), an auth store that resolves `/auth/me`, a router guard that redirects a signed-out visitor to login and a non-admin to the new `/forbidden` page, and an administrator link on the login success panel. No schema change. 12 backend tests and 10 frontend tests added; backend suite green against PostgreSQL; ruff, format, mypy, typecheck, and production build clean. SPEC/PLAN created before implementation at the owner's request; search, filters, and read auditing remain open. |
+ | 2026-11-25 | F-001 Step 10 implemented with TDD: `python -m app.cli create-admin` creates the first administrator (active account with the `admin` and `customer` roles) in one commit, reads the password from the terminal or piped standard input so it never appears in `argv`, enforces the registration password policy, refuses a duplicate email without changing data, and reports database/migration problems without a traceback. The use case lives in `identity.service.create_admin` and reuses the registration domain rules and repository. Unit tests cover the command wiring; PostgreSQL integration tests cover the writes. 7 unit and 8 integration tests added; 272 tests pass against PostgreSQL; lint, format, and mypy clean. `GET /admin/users` remains part of F-014. |
++| 2026-11-25 | F-020 implemented with TDD: `DATABASE_URL` now accepts `sqlite+pysqlite://` and `sqlite://` alongside PostgreSQL; the engine enables SQLite foreign keys, permits FastAPI worker threads, and reads naive SQLite timestamps back as UTC-aware instants; Alembic uses batch mode for SQLite; duplicate-email detection understands SQLite's constraint message; the test harness cleans tables with `DELETE`. A new SQLite integration test applies the real migration to a temporary file, bootstraps an administrator through `python -m app.cli create-admin`, signs in, resolves the session, proves foreign keys are enforced, and paginates the admin list; an Alembic upgrade -> downgrade -> upgrade round trip is covered. 23 focused tests pass, the full PostgreSQL suite passes with 322 tests, and ruff, format, and mypy are clean. ADR-0011 supersedes ADR-0002 in part. |
+ | 2026-11-23 | Documentation only: created root `SRS.md` as a consolidated requirements document with an explicit per-user capability catalogue (public visitor, customer, salon owner, administrator), the localization requirements implemented in F-019, and a senior engineering review (`SR-01`…`SR-25`) with severity, evidence, and a proposed remediation plan. `docs/SRS.md` v1.0 stays the approved baseline. `SR-01` records that the two SRS files duplicate the source of truth and must be consolidated before either is changed again. No application code changed; no tests were needed. |
+diff --git a/backend/README.md b/backend/README.md
+index eb8b363..e710143 100644
+--- a/backend/README.md
++++ b/backend/README.md
+@@ -49,7 +49,8 @@ modules/<module>/
+ - Services own transactions and authorization.
+ - Domain code imports no FastAPI or SQLAlchemy.
+ - Modules do not import another module's ORM models.
+-- PostgreSQL is the main database; SQLite is only for lightweight tests.
++- PostgreSQL is the production database; SQLite is supported for a local single-operator setup
++  and for tests (ADR-0011).
+ - Every schema change uses Alembic.
+ - Every protected endpoint has a negative authorization test.
+ - Never return ORM objects directly.
+@@ -67,6 +68,24 @@ Copy-Item ..\.env.example ..\.env   # then replace the placeholders
+ 
+ On macOS or Linux use `source .venv/bin/activate` and `pip install -e ".[dev]"`.
+ 
++### Using SQLite instead of PostgreSQL
++
++A single-file SQLite database is supported for local development (ADR-0011). Put one of these in
++`../.env` instead of the PostgreSQL URL:
++
++```dotenv
++# macOS or Linux
++DATABASE_URL=sqlite+pysqlite:///./beautybook.db
++# Windows
++# DATABASE_URL=sqlite+pysqlite:///C:/path/to/beautybook.db
++```
++
++Relative paths resolve against the folder you run the command from, so run the commands below
++from `backend/`. The same migrations and the same `create-admin` command work; the engine enables
++foreign keys, reads timestamps back as UTC, and accepts FastAPI's worker threads. SQLite does not
++provide the booking concurrency and exclusion-constraint guarantees, so those tests still need
++PostgreSQL.
++
+ Apply the database migration (uses `DATABASE_URL` from `../.env`):
+ 
+ ```powershell
+@@ -100,12 +119,13 @@ printf '%s\n' 'a-long-password-of-at-least-12-characters' \
+ 
+ The account is created active with the `admin` and `customer` roles in one commit. A duplicate
+ email is refused without changing data, and a password outside the 12-128 character policy is
+-rejected before anything is written.
++rejected before anything is written. The command uses `DATABASE_URL`, so it works against both
++PostgreSQL and SQLite.
+ 
+ ### Changing an administrator in a SQLite development database
+ 
+-`app.cli` goes through the application settings, and those settings only accept a PostgreSQL URL
+-(ADR-0002). For a local SQLite file, use the operator script instead:
++To change an account that already exists, use the operator script. It talks to the SQLite file
++directly, so it also works when the application settings are not configured:
+ 
+ ```powershell
+ .\.venv\Scripts\python.exe scripts\set_admin_credentials.py `
+diff --git a/backend/app/core/config.py b/backend/app/core/config.py
+index 3c68402..77a458d 100644
+--- a/backend/app/core/config.py
++++ b/backend/app/core/config.py
+@@ -15,6 +15,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
+ AppEnv = Literal["development", "test", "production"]
+ 
+ POSTGRESQL_PREFIX = "postgresql+psycopg://"
++SQLITE_PREFIXES = ("sqlite+pysqlite://", "sqlite://")
+ 
+ 
+ class Settings(BaseSettings):
+@@ -49,14 +50,22 @@ class Settings(BaseSettings):
+ 
+     @field_validator("database_url", "test_database_url")
+     @classmethod
+-    def require_psycopg_driver(cls, value: str | None) -> str | None:
++    def require_supported_database_url(cls, value: str | None) -> str | None:
++        """Accept the production PostgreSQL driver and the local SQLite driver only.
++
++        PostgreSQL remains the production database. SQLite is accepted for a local,
++        single-operator deployment and for tests (ADR-0011); it cannot provide the booking
++        concurrency guarantees that PostgreSQL provides.
++        """
++
+         if value is None:
+             return None
+-        if not value.startswith(POSTGRESQL_PREFIX):
+-            raise ValueError(
+-                f"must be a PostgreSQL URL using the psycopg driver ({POSTGRESQL_PREFIX}...)"
+-            )
+-        return value
++        if value.startswith(POSTGRESQL_PREFIX) or value.startswith(SQLITE_PREFIXES):
++            return value
++        raise ValueError(
++            "must be a PostgreSQL URL using the psycopg driver "
++            f"({POSTGRESQL_PREFIX}...) or a SQLite URL (sqlite+pysqlite:///...)"
++        )
+ 
+     @property
+     def secure_cookies(self) -> bool:
+diff --git a/backend/app/infrastructure/database.py b/backend/app/infrastructure/database.py
+index a1fbce5..57122a7 100644
+--- a/backend/app/infrastructure/database.py
++++ b/backend/app/infrastructure/database.py
+@@ -1,16 +1,32 @@
+-"""Database engine, session factory, and the declarative base.
++"""Database engine, session factory, the declarative base, and the UTC datetime type.
+ 
+ The engine is created lazily on first use so importing the application never opens a
+-connection. Models arrive in F-001 Step 2 and will use :class:`Base`.
++connection.
++
++PostgreSQL is the production database. SQLite is supported for a local, single-operator setup
++and for tests (ADR-0011), so this module hides the three differences that matter to the rest of
++the application:
++
++* SQLite does not enforce foreign keys unless each connection enables the pragma.
++* SQLite has no timezone-aware type; it stores a naive UTC string and returns a naive
++  ``datetime``. ``UTCDateTime`` returns an aware UTC value so comparisons never mix naive and
++  aware instants.
++* FastAPI runs synchronous endpoints in worker threads, and PySQLite refuses connections shared
++  across threads unless ``check_same_thread`` is disabled.
+ """
+ 
+ from __future__ import annotations
+ 
++import sqlite3
+ from collections.abc import Iterator
++from datetime import UTC, datetime
++from typing import Any
+ 
+-from sqlalchemy import create_engine
+-from sqlalchemy.engine import Engine
++from sqlalchemy import DateTime, TypeDecorator, create_engine, event
++from sqlalchemy.dialects.sqlite import DATETIME as SQLITE_DATETIME
++from sqlalchemy.engine import Dialect, Engine, make_url
+ from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
++from sqlalchemy.sql.type_api import TypeEngine
+ 
+ from app.core.config import get_settings
+ 
+@@ -19,6 +35,81 @@ class Base(DeclarativeBase):
+     """Base class for SQLAlchemy 2.x typed models."""
+ 
+ 
++class UTCDateTime(TypeDecorator[datetime]):
++    """Store instants in UTC and always read them back timezone-aware.
++
++    PostgreSQL already returns aware values for ``timestamptz``. SQLite stores the value without
++    an offset, so a naive result is interpreted as UTC. Writing an instant always converts it to
++    UTC first, which keeps both databases consistent regardless of the server's local timezone.
++
++    On SQLite the value is also stored with one-second precision, the same precision as
++    ``CURRENT_TIMESTAMP`` used by the migration's server defaults. SQLAlchemy's default format
++    adds ``.000000``, so a keyset cursor would compare ``19:32:35.000000`` (bound value) with
++    ``19:32:35`` (stored server default) and treat an equal timestamp as greater. Matching the
++    server default's format keeps keyset pagination correct.
++    """
++
++    impl = DateTime(timezone=True)
++    cache_ok = True
++
++    def load_dialect_impl(self, dialect: Dialect) -> TypeEngine[Any]:
++        if dialect.name == "sqlite":
++            return dialect.type_descriptor(
++                SQLITE_DATETIME(
++                    storage_format=(
++                        "%(year)04d-%(month)02d-%(day)02d %(hour)02d:%(minute)02d:%(second)02d"
++                    ),
++                    regexp=r"(\d+)-(\d+)-(\d+) (\d+):(\d+):(\d+)",
++                )
++            )
++        return dialect.type_descriptor(DateTime(timezone=True))
++
++    def process_bind_param(self, value: datetime | None, dialect: Dialect) -> datetime | None:
++        if value is None:
++            return None
++        if value.tzinfo is None:
++            return value.replace(tzinfo=UTC)
++        return value.astimezone(UTC)
++
++    def process_result_value(self, value: datetime | None, dialect: Dialect) -> datetime | None:
++        if value is None:
++            return None
++        if value.tzinfo is None:
++            return value.replace(tzinfo=UTC)
++        return value.astimezone(UTC)
++
++
++def _backend_name(url: str) -> str:
++    return make_url(url).get_backend_name()
++
++
++def create_database_engine(url: str) -> Engine:
++    """Build an engine with the settings each backend needs.
++
++    Both the application engine and the test engine use this function, so a test can never pass
++    with connection behavior that the running application does not have.
++    """
++
++    options: dict[str, Any] = {"pool_pre_ping": True}
++    if _backend_name(url) == "sqlite":
++        options["connect_args"] = {"check_same_thread": False}
++
++    engine = create_engine(url, **options)
++
++    if _backend_name(url) == "sqlite":
++
++        @event.listens_for(engine, "connect")
++        def _enable_foreign_keys(dbapi_connection: Any, _record: Any) -> None:
++            # Off by default in SQLite; without it the cascade and reference rules in the
++            # migration would not be enforced.
++            if isinstance(dbapi_connection, sqlite3.Connection):
++                cursor = dbapi_connection.cursor()
++                cursor.execute("PRAGMA foreign_keys=ON")
++                cursor.close()
++
++    return engine
++
++
+ _engine: Engine | None = None
+ _session_factory: sessionmaker[Session] | None = None
+ 
+@@ -26,7 +117,7 @@ _session_factory: sessionmaker[Session] | None = None
+ def get_engine() -> Engine:
+     global _engine
+     if _engine is None:
+-        _engine = create_engine(get_settings().database_url, pool_pre_ping=True)
++        _engine = create_database_engine(get_settings().database_url)
+     return _engine
+ 
+ 
+diff --git a/backend/app/modules/identity/models.py b/backend/app/modules/identity/models.py
+index 365d395..bb40dfb 100644
+--- a/backend/app/modules/identity/models.py
++++ b/backend/app/modules/identity/models.py
+@@ -16,7 +16,6 @@ from datetime import datetime
+ from sqlalchemy import (
+     CHAR,
+     CheckConstraint,
+-    DateTime,
+     ForeignKey,
+     Index,
+     String,
+@@ -27,7 +26,7 @@ from sqlalchemy import (
+ )
+ from sqlalchemy.orm import Mapped, mapped_column, relationship
+ 
+-from app.infrastructure.database import Base
++from app.infrastructure.database import Base, UTCDateTime
+ from app.modules.identity.domain import (
+     APPLICATION_STATUS_VALUES,
+     ROLE_VALUES,
+@@ -64,12 +63,12 @@ class User(Base):
+         server_default=UserStatus.ACTIVE.value,
+     )
+     created_at: Mapped[datetime] = mapped_column(
+-        DateTime(timezone=True),
++        UTCDateTime(),
+         nullable=False,
+         server_default=func.now(),
+     )
+     updated_at: Mapped[datetime] = mapped_column(
+-        DateTime(timezone=True),
++        UTCDateTime(),
+         nullable=False,
+         server_default=func.now(),
+         onupdate=func.now(),
+@@ -128,13 +127,13 @@ class AuthSession(Base):
+     )
+     token_hash: Mapped[str] = mapped_column(CHAR(64), nullable=False)
+     expires_at: Mapped[datetime] = mapped_column(
+-        DateTime(timezone=True),
++        UTCDateTime(),
+         nullable=False,
+         index=True,
+     )
+-    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
++    revoked_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+     created_at: Mapped[datetime] = mapped_column(
+-        DateTime(timezone=True),
++        UTCDateTime(),
+         nullable=False,
+         server_default=func.now(),
+     )
+@@ -192,18 +191,18 @@ class OwnerApplication(Base):
+         nullable=True,
+     )
+     submitted_at: Mapped[datetime] = mapped_column(
+-        DateTime(timezone=True),
++        UTCDateTime(),
+         nullable=False,
+         server_default=func.now(),
+     )
+-    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
++    reviewed_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+     created_at: Mapped[datetime] = mapped_column(
+-        DateTime(timezone=True),
++        UTCDateTime(),
+         nullable=False,
+         server_default=func.now(),
+     )
+     updated_at: Mapped[datetime] = mapped_column(
+-        DateTime(timezone=True),
++        UTCDateTime(),
+         nullable=False,
+         server_default=func.now(),
+         onupdate=func.now(),
+diff --git a/backend/app/modules/identity/service.py b/backend/app/modules/identity/service.py
+index 97638c1..4d5ab4f 100644
+--- a/backend/app/modules/identity/service.py
++++ b/backend/app/modules/identity/service.py
+@@ -223,10 +223,20 @@ def revoke_session(
+ 
+ 
+ def _is_duplicate_email(error: IntegrityError) -> bool:
+-    """Tell an email collision apart from other integrity failures."""
++    """Tell an email collision apart from other integrity failures.
++
++    psycopg exposes the violated constraint name on ``orig.diag``. SQLite only reports the
++    table and column in the exception message, so the message is used as a fallback rather than
++    turning a duplicate registration into a 500 on SQLite.
++    """
+ 
+     diag = getattr(error.orig, "diag", None)
+-    return getattr(diag, "constraint_name", None) == "uq_users_email"
++    constraint_name = getattr(diag, "constraint_name", None)
++    if constraint_name is not None:
++        return constraint_name == "uq_users_email"
++
++    message = str(error.orig).lower()
++    return "users.email" in message and ("unique" in message or "duplicate" in message)
+ 
+ 
+ def register_customer(
+diff --git a/backend/migrations/env.py b/backend/migrations/env.py
+index b3b379e..b6f564c 100644
+--- a/backend/migrations/env.py
++++ b/backend/migrations/env.py
+@@ -9,6 +9,7 @@ from __future__ import annotations
+ 
+ from alembic import context
+ from sqlalchemy import engine_from_config, pool
++from sqlalchemy.engine import make_url
+ 
+ from app.core.config import get_settings
+ from app.infrastructure.database import Base
+@@ -22,12 +23,18 @@ def _database_url() -> str:
+     return configured if configured else get_settings().database_url
+ 
+ 
++def _is_sqlite(url: str) -> bool:
++    return make_url(url).get_backend_name() == "sqlite"
++
++
+ def run_migrations_offline() -> None:
+     context.configure(
+         url=_database_url(),
+         target_metadata=Base.metadata,
+         literal_binds=True,
+         dialect_opts={"paramstyle": "named"},
++        # SQLite cannot ALTER most columns in place; batch mode recreates the table instead.
++        render_as_batch=_is_sqlite(_database_url()),
+     )
+ 
+     with context.begin_transaction():
+@@ -40,7 +47,11 @@ def run_migrations_online() -> None:
+     connectable = engine_from_config(section, prefix="sqlalchemy.", poolclass=pool.NullPool)
+ 
+     with connectable.connect() as connection:
+-        context.configure(connection=connection, target_metadata=Base.metadata)
++        context.configure(
++            connection=connection,
++            target_metadata=Base.metadata,
++            render_as_batch=connection.dialect.name == "sqlite",
++        )
+         with context.begin_transaction():
+             context.run_migrations()
+ 
+diff --git a/backend/tests/conftest.py b/backend/tests/conftest.py
+index 6701327..98d780a 100644
+--- a/backend/tests/conftest.py
++++ b/backend/tests/conftest.py
+@@ -9,15 +9,16 @@ import pytest
+ from alembic import command
+ from alembic.config import Config
+ from fastapi.testclient import TestClient
+-from sqlalchemy import Engine, create_engine, text
++from sqlalchemy import Engine, text
+ from sqlalchemy.orm import Session, sessionmaker
+ 
+ from app.core.config import get_settings
+-from app.infrastructure.database import get_session
++from app.infrastructure.database import create_database_engine, get_session
+ from app.main import create_app
+ 
+ BACKEND_ROOT = Path(__file__).resolve().parents[1]
+-_TABLES = "owner_applications, sessions, user_roles, users"
++# Child tables first, so the same cleanup works on SQLite, which has no TRUNCATE.
++_CLEANUP_ORDER = ("owner_applications", "sessions", "user_roles", "users")
+ 
+ 
+ def _alembic_config(database_url: str) -> Config:
+@@ -80,7 +81,7 @@ def test_engine() -> Iterator[Engine]:
+     command.downgrade(config, "base")
+     command.upgrade(config, "head")
+ 
+-    engine = create_engine(test_url, pool_pre_ping=True)
++    engine = create_database_engine(test_url)
+     try:
+         yield engine
+     finally:
+@@ -91,7 +92,8 @@ def test_engine() -> Iterator[Engine]:
+ @pytest.fixture()
+ def clean_database(test_engine: Engine) -> None:
+     with test_engine.begin() as connection:
+-        connection.execute(text(f"TRUNCATE TABLE {_TABLES} CASCADE"))
++        for table in _CLEANUP_ORDER:
++            connection.execute(text(f"DELETE FROM {table}"))
+ 
+ 
+ @pytest.fixture()
+diff --git a/backend/tests/integration/test_sqlite_support.py b/backend/tests/integration/test_sqlite_support.py
+new file mode 100644
+index 0000000..96ce52f
+--- /dev/null
++++ b/backend/tests/integration/test_sqlite_support.py
+@@ -0,0 +1,198 @@
++"""The application runs against SQLite end to end.
++
++SQLite differs from PostgreSQL in three ways that can break an otherwise correct application:
++it has no timezone-aware timestamp type, it does not enforce foreign keys unless every
++connection enables the pragma, and PySQLite refuses connections shared across threads. These
++tests apply the real Alembic migrations to a temporary file and then exercise the administrator
++bootstrap command, login, session resolution, the foreign keys, and the keyset-paginated admin
++list against it.
++"""
++
++from __future__ import annotations
++
++import io
++import sqlite3
++import uuid
++from collections.abc import Iterator
++from pathlib import Path
++
++import pytest
++from alembic import command
++from alembic.config import Config
++from sqlalchemy import Engine, func, select
++from sqlalchemy.exc import IntegrityError
++from sqlalchemy.orm import Session, sessionmaker
++
++from app.cli import main as cli_main
++from app.core.config import get_settings
++from app.core.security import verify_password
++from app.infrastructure import database
++from app.modules.administration import service as administration_service
++from app.modules.identity import repository, service
++from app.modules.identity.domain import UserStatus
++from app.modules.identity.models import User, UserRole
++
++BACKEND_ROOT = Path(__file__).resolve().parents[2]
++ADMIN_EMAIL = "motahareborna@gmail.com"
++ADMIN_NAME = "Motahare"
++PASSWORD = "sqlite-test-password-1384"
++
++
++@pytest.fixture()
++def sqlite_database(
++    tmp_path: Path,
++    monkeypatch: pytest.MonkeyPatch,
++) -> Iterator[tuple[Engine, Path]]:
++    """Create a migrated SQLite file and point the application engine at it."""
++
++    path = tmp_path / "beautybook.db"
++    url = f"sqlite+pysqlite:///{path}"
++
++    config = Config(str(BACKEND_ROOT / "alembic.ini"))
++    config.set_main_option("script_location", str(BACKEND_ROOT / "migrations"))
++    # ``%`` is an interpolation character in .ini files.
++    config.set_main_option("sqlalchemy.url", url.replace("%", "%%"))
++    command.upgrade(config, "head")
++
++    settings = get_settings()
++    monkeypatch.setattr(settings, "database_url", url)
++    monkeypatch.setattr(database, "_engine", None)
++    monkeypatch.setattr(database, "_session_factory", None)
++
++    engine = database.get_engine()
++    try:
++        yield engine, path
++    finally:
++        engine.dispose()
++
++
++def test_migrations_round_trip_on_sqlite(tmp_path: Path) -> None:
++    path = tmp_path / "migrate.db"
++    config = Config(str(BACKEND_ROOT / "alembic.ini"))
++    config.set_main_option("script_location", str(BACKEND_ROOT / "migrations"))
++    config.set_main_option("sqlalchemy.url", f"sqlite+pysqlite:///{path}")
++
++    command.upgrade(config, "head")
++    command.downgrade(config, "base")
++    command.upgrade(config, "head")
++
++    with sqlite3.connect(path) as connection:
++        tables = {
++            row[0]
++            for row in connection.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
++        }
++    assert {"users", "user_roles", "sessions", "owner_applications"} <= tables
++
++
++def bootstrap_via_cli(monkeypatch: pytest.MonkeyPatch) -> int:
++    monkeypatch.setattr("sys.stdin", io.StringIO(f"{PASSWORD}\n"))
++    return cli_main(
++        [
++            "create-admin",
++            "--email",
++            ADMIN_EMAIL,
++            "--full-name",
++            ADMIN_NAME,
++        ]
++    )
++
++
++def test_create_admin_creates_a_working_administrator_on_sqlite(
++    sqlite_database: tuple[Engine, Path],
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    engine, _ = sqlite_database
++
++    assert bootstrap_via_cli(monkeypatch) == 0
++
++    factory = sessionmaker(bind=engine, expire_on_commit=False)
++    with factory() as session:
++        user = repository.get_user_by_email(session, ADMIN_EMAIL)
++        assert user is not None
++        assert user.full_name == ADMIN_NAME
++        assert user.status == UserStatus.ACTIVE.value
++        assert repository.list_roles(session, user.id) == ["admin", "customer"]
++        assert verify_password(PASSWORD, user.password_hash)
++        # SQLite stores a naive string; the application must read it back as UTC.
++        assert user.created_at.tzinfo is not None
++
++        login = service.login(session, email=ADMIN_EMAIL, password=PASSWORD)
++        assert login.roles == ("admin", "customer")
++        assert login.auth_session.expires_at.tzinfo is not None
++
++        resolved_session, resolved_user = service.resolve_session(
++            session,
++            login.raw_session_token,
++        )
++        assert resolved_user.id == user.id
++        assert resolved_session.id == login.auth_session.id
++
++        page = administration_service.list_users(session, limit=20)
++        assert [item.user.email for item in page.items] == [ADMIN_EMAIL]
++        assert page.items[0].roles == ("admin", "customer")
++        assert page.items[0].user.created_at.tzinfo is not None
++
++
++def test_running_create_admin_twice_keeps_one_account(
++    sqlite_database: tuple[Engine, Path],
++    monkeypatch: pytest.MonkeyPatch,
++    capsys: pytest.CaptureFixture[str],
++) -> None:
++    engine, _ = sqlite_database
++
++    assert bootstrap_via_cli(monkeypatch) == 0
++    assert bootstrap_via_cli(monkeypatch) == 1
++
++    assert "already exists" in capsys.readouterr().err
++    factory = sessionmaker(bind=engine, expire_on_commit=False)
++    with factory() as session:
++        assert session.scalar(select(func.count()).select_from(User)) == 1
++
++
++def test_sqlite_enforces_the_foreign_keys_from_the_migration(
++    sqlite_database: tuple[Engine, Path],
++) -> None:
++    engine, _ = sqlite_database
++    factory = sessionmaker(bind=engine, expire_on_commit=False)
++
++    with factory() as session:
++        session.add(UserRole(user_id=uuid.uuid4(), role="admin"))
++        with pytest.raises(IntegrityError):
++            session.flush()
++        session.rollback()
++
++
++def test_the_admin_list_paginates_on_sqlite(
++    sqlite_database: tuple[Engine, Path],
++) -> None:
++    engine, _ = sqlite_database
++
++    with Session(engine, expire_on_commit=False) as session:
++        service.create_admin(
++            session,
++            full_name=ADMIN_NAME,
++            email=ADMIN_EMAIL,
++            password=PASSWORD,
++        )
++        for index in (1, 2):
++            service.register_customer(
++                session,
++                full_name=f"Customer {index}",
++                email=f"customer{index}@example.com",
++                password=PASSWORD,
++            )
++
++        first = administration_service.list_users(session, limit=2)
++        assert len(first.items) == 2
++        assert first.next_cursor is not None
++
++        second = administration_service.list_users(
++            session,
++            limit=2,
++            cursor=first.next_cursor,
++        )
++        assert len(second.items) == 1
++        assert second.next_cursor is None
++
++        seen = [item.user.id for item in (*first.items, *second.items)]
++        assert len(set(seen)) == 3
+diff --git a/backend/tests/unit/test_config.py b/backend/tests/unit/test_config.py
+index 6633a59..c349034 100644
+--- a/backend/tests/unit/test_config.py
++++ b/backend/tests/unit/test_config.py
+@@ -1,4 +1,4 @@
+-"""Configuration must fail clearly and provide safe defaults."""
++"""Configuration accepts PostgreSQL and SQLite, and rejects every other scheme."""
+ 
+ from __future__ import annotations
+ 
+@@ -22,9 +22,28 @@ def test_database_url_is_required(monkeypatch: pytest.MonkeyPatch) -> None:
+         Settings(_env_file=None)
+ 
+ 
+-def test_non_postgresql_database_url_is_rejected() -> None:
++def test_unsupported_database_scheme_is_rejected() -> None:
+     with pytest.raises(ValidationError, match=r"postgresql\+psycopg"):
+-        make_settings(database_url="sqlite:///beautybook.db")
++        make_settings(database_url="mysql://user:secret@127.0.0.1/beautybook")
++
++
++@pytest.mark.parametrize(
++    "url",
++    [
++        "sqlite:///beautybook.db",
++        "sqlite+pysqlite:///./beautybook.db",
++        "sqlite+pysqlite:////absolute/path/beautybook.db",
++        "sqlite+pysqlite:///:memory:",
++    ],
++)
++def test_sqlite_database_urls_are_supported(url: str) -> None:
++    assert make_settings(database_url=url).database_url == url
++
++
++def test_sqlite_test_database_url_is_supported() -> None:
++    settings = make_settings(test_database_url="sqlite+pysqlite:///./beautybook_test.db")
++
++    assert settings.test_database_url == "sqlite+pysqlite:///./beautybook_test.db"
+ 
+ 
+ def test_invalid_app_env_is_rejected() -> None:
+@@ -62,7 +81,9 @@ def test_session_ttl_is_bounded(ttl: int) -> None:
+         make_settings(session_ttl_days=ttl)
+ 
+ 
+-def test_test_database_url_is_optional_but_validated() -> None:
++def test_test_database_url_is_optional_but_validated(monkeypatch: pytest.MonkeyPatch) -> None:
++    monkeypatch.delenv("TEST_DATABASE_URL", raising=False)
++
+     assert make_settings().test_database_url is None
+ 
+     with pytest.raises(ValidationError, match=r"postgresql\+psycopg"):
+diff --git a/backend/tests/unit/test_duplicate_email_error.py b/backend/tests/unit/test_duplicate_email_error.py
+new file mode 100644
+index 0000000..e658441
+--- /dev/null
++++ b/backend/tests/unit/test_duplicate_email_error.py
+@@ -0,0 +1,45 @@
++"""A duplicate email is recognized on both supported database drivers.
++
++psycopg names the violated constraint on ``orig.diag``; SQLite only puts the table and column in
++the exception message. Registration must map both to a 409, not a 500.
++"""
++
++from __future__ import annotations
++
++import sqlite3
++
++from sqlalchemy.exc import IntegrityError
++
++from app.modules.identity.service import _is_duplicate_email
++
++
++def integrity_error(original: BaseException) -> IntegrityError:
++    return IntegrityError("INSERT INTO users ...", {}, original)
++
++
++def test_postgres_unique_email_violation_is_detected() -> None:
++    class Diagnostics:
++        constraint_name = "uq_users_email"
++
++    class OriginalError(Exception):
++        diag = Diagnostics()
++
++    assert _is_duplicate_email(integrity_error(OriginalError("duplicate key value")))
++
++
++def test_sqlite_unique_email_violation_is_detected() -> None:
++    error = sqlite3.IntegrityError("UNIQUE constraint failed: users.email")
++
++    assert _is_duplicate_email(integrity_error(error))
++
++
++def test_a_different_sqlite_unique_violation_is_not_an_email_collision() -> None:
++    error = sqlite3.IntegrityError("UNIQUE constraint failed: sessions.token_hash")
++
++    assert not _is_duplicate_email(integrity_error(error))
++
++
++def test_a_foreign_key_violation_is_not_an_email_collision() -> None:
++    error = sqlite3.IntegrityError("FOREIGN KEY constraint failed")
++
++    assert not _is_duplicate_email(integrity_error(error))
+diff --git a/docs/ARCHITECTURE.md b/docs/ARCHITECTURE.md
+index 880db1b..4e096cf 100644
+--- a/docs/ARCHITECTURE.md
++++ b/docs/ARCHITECTURE.md
+@@ -48,7 +48,7 @@ deliberately starts as a modular monolith.
+ | Validation | Pydantic v2 | Explicit request/response schemas. |
+ | ORM | SQLAlchemy 2.x | Typed mappings and explicit transactions. |
+ | Migrations | Alembic | All schema changes versioned. |
+-| Main database | PostgreSQL | Development, integration tests, and production. |
++| Main database | PostgreSQL; SQLite for a local single-operator setup (ADR-0011) | Development, integration tests, and production. |
+ | Lightweight tests | SQLite | Portable unit-level tests only. Never production. |
+ | Backend tests | pytest | Unit, integration, API, security, concurrency. |
+ | Frontend tests | Vitest + Vue Test Utils | Component and composable tests. |
+diff --git a/docs/adr/0002-database-strategy.md b/docs/adr/0002-database-strategy.md
+index 4c8ebd3..346b847 100644
+--- a/docs/adr/0002-database-strategy.md
++++ b/docs/adr/0002-database-strategy.md
+@@ -1,6 +1,7 @@
+ # ADR-0002: PostgreSQL as the Main Database, SQLite Only for Lightweight Tests
+ 
+-- **Status:** Accepted
++- **Status:** Accepted; superseded in part by [ADR-0011](0011-sqlite-support.md)
++  (SQLite is now a supported local database; PostgreSQL remains the production database)
+ - **Date:** 2026-11-18
+ - **Decision owners:** BeautyBook project owner and engineering agent
+ 
+diff --git a/docs/adr/0011-sqlite-support.md b/docs/adr/0011-sqlite-support.md
+new file mode 100644
+index 0000000..8e965bd
+--- /dev/null
++++ b/docs/adr/0011-sqlite-support.md
+@@ -0,0 +1,74 @@
++# ADR-0011: SQLite as a Supported Local Database
++
++- **Status:** Accepted
++- **Date:** 2026-11-25
++- **Decision owners:** BeautyBook project owner and engineering agent
++- **Supersedes in part:** ADR-0002 (SQLite is no longer limited to lightweight tests)
++
++## Context
++
++The project owner runs BeautyBook on a single machine with a SQLite file. Until now the
++application refused every non-PostgreSQL `DATABASE_URL`, so migrations and
++`python -m app.cli create-admin` could not run against that database at all. A separate operator
++script was the only way to change an administrator, which is why the gap kept resurfacing.
++
++SQLite is genuinely weaker than PostgreSQL for this product: it has no exclusion constraints for
++booking intervals, it serialises writers, and it stores timestamps without a timezone. Those
++limits matter for the future booking feature, not for the account tables that exist today.
++
++## Decision
++
++- The application accepts two database URLs:
++  - `postgresql+psycopg://...` for production, integration tests, and concurrency tests;
++  - `sqlite+pysqlite:///...` (or `sqlite:///...`) for a local, single-operator setup.
++- The SQLite engine is configured so the application behaves the same way:
++  - `PRAGMA foreign_keys=ON` on every connection, so the migration's foreign keys and cascades
++    are enforced;
++  - `check_same_thread=False`, because synchronous FastAPI endpoints run in worker threads;
++  - `UTCDateTime` stores UTC and reads naive SQLite values back as timezone-aware UTC instants,
++    so session expiry and keyset pagination never compare naive and aware datetimes. SQLite
++    values use one-second precision, matching the migration's `CURRENT_TIMESTAMP` defaults, so a
++    cursor compares equal timestamps correctly.
++- Alembic runs in batch mode for SQLite, so a future `ALTER` recreates the table instead of
++  failing.
++- Duplicate-email detection understands both the psycopg constraint name and the SQLite
++  `UNIQUE constraint failed: users.email` message.
++- The test harness cleans tables with `DELETE` instead of PostgreSQL's `TRUNCATE ... CASCADE`.
++
++## What SQLite does not remove
++
++- PostgreSQL is still required for production and for the booking concurrency and exclusion
++  constraint tests (ADR-0003).
++- SQLite is single-writer; two simultaneous bookings are not verified by a SQLite test.
++- A SQLite deployment is a single-machine setup. It has no network concurrency guarantees.
++
++## Alternatives considered
++
++1. **Keep PostgreSQL-only and change the administrator with a standalone script.** Rejected: the
++   application itself could not migrate or run against the owner's database, which is the actual
++   problem.
++2. **Two configurations and a separate SQLite code path.** Rejected: the same models, services,
++   and CLI should run on both databases; only the engine setup differs.
++3. **SQLite everywhere, including production booking.** Rejected: it cannot provide the
++   interval exclusion constraint or the write concurrency the booking rules require.
++
++## Consequences
++
++Positive:
++
++- The owner can migrate, bootstrap an administrator, and run the API against a local file.
++- Integration tests can run without a PostgreSQL service when they do not depend on
++  PostgreSQL-only behavior.
++- Both backends share one schema and one set of domain rules.
++
++Negative and risks:
++
++- Some behavior differs subtly; `UTCDateTime`, the foreign-key pragma, and the duplicate-email
++  fallback exist only to bridge those differences.
++- A SQLite deployment must not be presented as production-equivalent for booking correctness.
++
++## References
++
++- ADR-0002, `docs/ARCHITECTURE.md` Section 12, `AGENTS.md` Section 12.
++- `backend/app/infrastructure/database.py`, `backend/app/core/config.py`,
++  `backend/migrations/env.py`.
+diff --git a/docs/adr/README.md b/docs/adr/README.md
+index 3835416..3ff1e8f 100644
+--- a/docs/adr/README.md
++++ b/docs/adr/README.md
+@@ -19,7 +19,7 @@ rather than rewriting history.
+ | ADR | Title | Status |
+ |---|---|---|
+ | [0001](0001-modular-monolith.md) | Start with a modular monolith | Accepted |
+-| [0002](0002-database-strategy.md) | PostgreSQL main, SQLite only for lightweight tests | Accepted |
++| [0002](0002-database-strategy.md) | PostgreSQL main, SQLite only for lightweight tests | Superseded in part by 0011 |
+ | [0003](0003-booking-concurrency.md) | Booking overlap prevention strategy | Proposed |
+ | [0004](0004-timezone-model.md) | UTC instants and IANA timezones | Accepted |
+ | [0005](0005-authentication-session-strategy.md) | Browser authentication and session strategy | Accepted |
+@@ -28,6 +28,7 @@ rather than rewriting history.
+ | [0008](0008-money-representation.md) | Money representation and currency scope | Accepted |
+ | [0009](0009-authorization-model.md) | Role and ownership authorization model | Accepted |
+ | [0010](0010-role-assignment.md) | Registration flows, role assignment, and administrator provisioning | Accepted |
++| [0011](0011-sqlite-support.md) | SQLite as a supported local database | Accepted |
+ 
+ ## When an ADR is required
+ 
+diff --git a/docs/features/F-020-sqlite-support/PLAN.md b/docs/features/F-020-sqlite-support/PLAN.md
+new file mode 100644
+index 0000000..10b8f56
+--- /dev/null
++++ b/docs/features/F-020-sqlite-support/PLAN.md
+@@ -0,0 +1,56 @@
++# F-020 Plan: SQLite Support
++
++## Tests first (Red)
++
++1. `tests/unit/test_config.py`: SQLite URLs are accepted, unsupported schemes are still rejected.
++2. `tests/unit/test_duplicate_email_error.py`: psycopg constraint name and SQLite message are
++   both recognized.
++3. `tests/integration/test_sqlite_support.py`: migrate a temporary SQLite file, run
++   `create-admin` through the CLI, log in, resolve the session, prove foreign keys are enforced,
++   and paginate the admin list.
++
++## Implementation (Green)
++
++1. `app/core/config.py`: accept `sqlite+pysqlite://` and `sqlite://` alongside
++   `postgresql+psycopg://`; keep rejecting everything else.
++2. `app/infrastructure/database.py`:
++   - `UTCDateTime` type decorator: write UTC, read naive values back as UTC.
++   - `create_database_engine(url)`: `check_same_thread=False` and `PRAGMA foreign_keys=ON` for
++     SQLite; the application and tests both use it.
++3. `app/modules/identity/models.py`: use `UTCDateTime` for every timestamp. No schema change, so
++   migration `0001` stays as released.
++4. `app/modules/identity/service.py`: fall back to the SQLite message when psycopg's constraint
++   diagnostics are absent.
++5. `migrations/env.py`: `render_as_batch` for SQLite in online and offline mode.
++6. `tests/conftest.py`: build the test engine with `create_database_engine`; clean tables with
++   `DELETE` in child-first order.
++
++## Documentation
++
++- `docs/adr/0011-sqlite-support.md`, ADR index, and a superseded-in-part note on ADR-0002.
++- `docs/features/F-020-sqlite-support/` (this SPEC and PLAN).
++- `backend/README.md`: SQLite setup, migrations, `create-admin`, and the credential script.
++- `.env.example`: commented SQLite alternative.
++- `docs/ARCHITECTURE.md`, `AGENTS.md`, and `Task-List.md`: state the supported scope honestly.
++
++## Risks and mitigations
++
++- **Naive timestamps on SQLite** could compare incorrectly with aware values. Mitigated by
++  `UTCDateTime` and asserted in the SQLite integration test.
++- **No foreign-key enforcement** by default. Mitigated by the per-connection pragma and a test.
++- **Threaded requests** could fail with `ProgrammingError`. Mitigated by
++  `check_same_thread=False`.
++- **SQLite is not production-equivalent for booking.** Documented in the ADR; concurrency tests
++  stay on PostgreSQL.
++
++## Rollback
++
++No schema change. Reverting the configuration, engine, model type, and docs restores the
++PostgreSQL-only behavior; an existing SQLite file still opens with any SQLite client.
++
++## Completion checklist
++
++- [x] Focused SQLite and unit tests pass (23 tests).
++- [x] PostgreSQL suite passes (322 tests).
++- [x] Ruff, format, and mypy are clean.
++- [x] Documentation and change log updated.
+diff --git a/docs/features/F-020-sqlite-support/SPEC.md b/docs/features/F-020-sqlite-support/SPEC.md
+new file mode 100644
+index 0000000..1a109bf
+--- /dev/null
++++ b/docs/features/F-020-sqlite-support/SPEC.md
+@@ -0,0 +1,60 @@
++# F-020: SQLite Support and Administrator Bootstrap on SQLite
++
++- **Feature:** SQLite support for the local project database
++- **Module:** platform / identity
++- **Priority:** P1
++- **Status:** In Progress
++- **Depends on:** F-001
++- **Related ADR:** `docs/adr/0011-sqlite-support.md`
++
++## Problem and objective
++
++The owner runs the project on SQLite, but the backend rejected every non-PostgreSQL
++`DATABASE_URL`. As a result `alembic upgrade head` and `python -m app.cli create-admin` could not
++run against the owner's database, and administrator changes needed a standalone script.
++
++The objective is that the same code, models, migrations, and CLI run against SQLite with the
++same account behavior: migrations apply, `create-admin` creates the owner's administrator, login
++and sessions work, and the admin user list paginates.
++
++## In scope
++
++- Accept `sqlite+pysqlite:///...` and `sqlite:///...` in configuration.
++- Enforce foreign keys and support the thread model on SQLite.
++- Normalize timestamps so SQLite's naive datetimes read back as UTC-aware instants.
++- Enable Alembic batch mode for SQLite.
++- Recognize SQLite's duplicate-email error.
++- Make the test harness cleanup backend-agnostic.
++- Document the setup and the `create-admin` command.
++
++## Out of scope
++
++- Booking concurrency and exclusion constraints on SQLite. PostgreSQL remains required.
++- WAL mode, backups, or multi-process SQLite deployment.
++- Changing the administrator password policy or the role model.
++
++## Functional requirements
++
++1. A SQLite `DATABASE_URL` passes configuration validation; any other scheme is still rejected.
++2. `alembic upgrade head` and `alembic downgrade base` work on a SQLite file.
++3. `python -m app.cli create-admin --email ... --full-name ...` creates an active account with
++   the `admin` and `customer` roles on SQLite; the password is read from the terminal or stdin.
++4. Login, session resolution, expiry comparison, and revocation work with SQLite timestamps.
++5. A second `create-admin` with the same email fails without changing data.
++6. The foreign keys and cascades from migration `0001` are enforced.
++7. `GET /api/v1/admin/users` keyset pagination returns every account exactly once.
++8. No password or secret is written to the repository.
++
++## Acceptance criteria
++
++- `pytest tests/integration/test_sqlite_support.py` passes.
++- The configuration and duplicate-email unit tests pass.
++- `ruff check`, `ruff format --check`, and `mypy` are clean.
++- The README explains the SQLite setup and the bootstrap command.
++
++## Test strategy
++
++- Unit: configuration URL validation; duplicate-email detection for psycopg and SQLite.
++- Integration on a temporary SQLite file: migrations, CLI bootstrap, login, sessions, foreign
++  keys, pagination.
++- PostgreSQL suite continues to cover integration and concurrency behavior.
