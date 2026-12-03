@@ -1,7 +1,7 @@
 # Task List
 
 **Project:** BeautyBook - Online Salon Marketplace
-**Last updated:** 2026-11-19
+**Last updated:** 2026-12-03
 
 This file is the single delivery queue for the project. Every feature must be registered here
 before implementation. A task is not Ready until its `SPEC.md` and `PLAN.md` exist and have been
@@ -80,6 +80,8 @@ For every new feature:
 | F-017 | Reporting and operational dashboards | reporting | P2 | Deferred | F-009, F-014 | `docs/features/F-017-reporting/SPEC.md` | `docs/features/F-017-reporting/PLAN.md` |
 | F-018 | Production readiness: security review, backups, observability, runbooks | platform | P0 | Proposed | F-001 - F-014 | `docs/features/F-018-production-readiness/SPEC.md` | `docs/features/F-018-production-readiness/PLAN.md` |
 | F-019 | Persian localization and RTL layout for the login and customer-registration screens (copy, `dir="rtl"`, Persian font stack) | frontend | P1 | Done | F-001 | `docs/features/F-019-persian-rtl-auth/SPEC.md` | `docs/features/F-019-persian-rtl-auth/PLAN.md` |
+| F-020 | User journey documentation: end-to-end customer path from first visit to a confirmed booking, including owner and administrator gates | docs | P1 | In Review | F-000, F-001 | `docs/USER_JOURNEY.md` | - |
+| F-021 | Vercel deployment preparation: one project with Vite + FastAPI services, managed PostgreSQL, environment and migration runbook | platform | P1 | In Review | F-001 | `docs/DEPLOYMENT.md` | `docs/adr/0011-vercel-deployment.md` |
 
 ### Notes on task IDs
 
@@ -106,6 +108,11 @@ For every new feature:
   are resolved.
 - `F-018` is a P0 release gate even though it is sequenced last. Production readiness is not
   optional, but it depends on the features it must verify.
+- `F-020` and `F-021` are documentation and infrastructure workstreams commissioned directly by the
+  project owner on 2026-12-03. `docs/USER_JOURNEY.md` and `docs/DEPLOYMENT.md` are the substantive
+  documents; a separate SPEC/PLAN pair is not duplicated for a documentation-only task. `F-021`
+  records its architectural decision in ADR-0011, which remains `Proposed` until the owner approves
+  the hosting choice.
 
 ---
 
@@ -133,6 +140,14 @@ Deliverables:
 - Approved decisions: ADR-0005 (session strategy) and ADR-0010 (registration flows and role
   assignment) are `Accepted`.
 - Implementation follows the 16-step TDD order in `PLAN.md`.
+
+**Documentation and deployment preparation (2026-12-03): `F-020` and `F-021` are `In Review`.**
+
+- `docs/USER_JOURNEY.md` describes the target customer journey, the owner and administrator gates,
+  failure paths, QA scenarios, and the current implementation status.
+- `vercel.json`, `.vercelignore`, and `docs/DEPLOYMENT.md` prepare a Vercel Services deployment.
+  Nothing has been deployed or verified on Vercel; ADR-0011 is `Proposed`.
+- No application code changed.
 
 ---
 
@@ -200,3 +215,6 @@ owner may exist.
 | 2026-11-19 | F-001 Step 7 implemented with TDD: `POST /api/v1/auth/login` verifies the Argon2id hash, uses a dummy hash for unknown emails, returns a generic `401 INVALID_CREDENTIALS`, reveals `ACCOUNT_PENDING_APPROVAL`/`ACCOUNT_REJECTED`/`ACCOUNT_SUSPENDED` only after a correct password, rehashes outdated hashes, rotates the caller's current session while keeping other sessions valid, and issues fresh session/CSRF cookies. The Vue login page now works against the live endpoint and shows the status-aware messages. 243 backend tests pass; 19 frontend tests pass; lint/format/mypy, typecheck, and production build clean; live browser check registered a customer, rejected a wrong password with 401, signed in with 200, and PostgreSQL showed 2 sessions with 1 revoked by rotation. |
 | 2026-11-19 | F-001 Step 8 implemented with TDD: `GET /api/v1/auth/me` resolves the opaque session cookie, rejects missing/unknown/expired/revoked/non-active sessions with `401 UNAUTHENTICATED`, and returns the safe user shape with roles read from the database on every request. Added `CurrentUser` and the reusable `require_roles(...)` dependency, which validates role names at wiring time, permits any one matching role, and returns `403 FORBIDDEN` without calling the handler. 259 backend tests pass; lint, format, and mypy clean; README now documents the exact two-terminal run commands. |
 | 2026-11-20 | F-019 implemented with TDD: the login and customer-registration screens are now Persian and right to left. `index.html` declares `lang="fa" dir="rtl"`; the font stack prefers Vazirmatn then Persian-capable system fonts; all headings, labels, hints, buttons, status/role labels and frontend error messages are Persian; backend field errors are mapped to Persian text; email and password inputs keep `dir="ltr"`. No dependency was added. 25 frontend tests pass; typecheck and production build clean; a live browser check confirmed `lang=fa`, `dir=rtl`, Persian validation and duplicate-email messages, and Persian success panels. |
+| 2026-11-23 | Documentation only: created root `SRS.md` as a consolidated requirements document with an explicit per-user capability catalogue (public visitor, customer, salon owner, administrator), the localization requirements implemented in F-019, and a senior engineering review (`SR-01`…`SR-25`) with severity, evidence, and a proposed remediation plan. `docs/SRS.md` v1.0 stays the approved baseline. `SR-01` records that the two SRS files duplicate the source of truth and must be consolidated before either is changed again. No application code changed; no tests were needed. |
+| 2026-12-03 | Documentation: created `docs/USER_JOURNEY.md` (F-020) covering the customer path from first visit to a confirmed booking, plus owner/administrator gates, failure paths, QA scenarios, and an honest current-status matrix. The working tree does not contain an admin dashboard or browser end-to-end tests. No application code changed. |
+| 2026-12-03 | Infrastructure preparation: added root `vercel.json` (Vercel Services: Vite frontend + FastAPI backend on one origin), `.vercelignore`, `docs/DEPLOYMENT.md`, and ADR-0011 (`Proposed`). Managed PostgreSQL, environment variables, migrations, and verification are documented. Nothing was deployed or verified on Vercel. No application code changed. |

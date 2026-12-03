@@ -1,7 +1,8 @@
 # Infrastructure
 
-Local PostgreSQL through Docker Compose and the CI workflow exist. Production infrastructure is
-not implemented.
+Local PostgreSQL through Docker Compose and the CI workflow exist. A Vercel Services deployment is
+prepared in the repository root `vercel.json` but has not been deployed or verified. Production
+infrastructure (backups, object storage, background worker, monitoring) is not implemented.
 
 ## Local PostgreSQL
 
@@ -14,6 +15,13 @@ docker compose -f infra/compose.yaml up -d
 
 A native PostgreSQL 16 installation is equally valid; create the `beautybook` and
 `beautybook_test` databases and the `beautybook_app` role described in the root README.
+
+## Vercel
+
+The root `vercel.json` defines two services: the Vite frontend and the FastAPI backend. Both share
+one origin so the session cookie stays first-party. See [`../docs/DEPLOYMENT.md`](../docs/DEPLOYMENT.md)
+for environment variables, database setup, migrations, and verification. A Vercel preview is not a
+production launch.
 
 ## Planned for F-001
 

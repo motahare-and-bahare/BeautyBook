@@ -28,6 +28,7 @@ rather than rewriting history.
 | [0008](0008-money-representation.md) | Money representation and currency scope | Accepted |
 | [0009](0009-authorization-model.md) | Role and ownership authorization model | Accepted |
 | [0010](0010-role-assignment.md) | Registration flows, role assignment, and administrator provisioning | Accepted |
+| [0011](0011-vercel-deployment.md) | Vercel Services hosting with managed PostgreSQL | Proposed |
 
 ## When an ADR is required
 
