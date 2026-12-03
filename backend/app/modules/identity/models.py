@@ -55,6 +55,9 @@ class User(Base):
     )
     full_name: Mapped[str] = mapped_column(String(100), nullable=False)
     email: Mapped[str] = mapped_column(String(254), nullable=False)
+    # Optional because most accounts sign up with an email only; owner applications carry their
+    # own contact number. Kept nullable so adding it never breaks an existing account row.
+    phone: Mapped[str | None] = mapped_column(String(30), nullable=True)
     password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
     status: Mapped[str] = mapped_column(
         String(20),

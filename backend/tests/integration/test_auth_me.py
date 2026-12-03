@@ -78,7 +78,16 @@ def test_me_returns_the_current_user_and_reads_roles_from_the_database(
     assert body["email"] == user.email
     assert body["roles"] == ["customer"]
     assert body["status"] == "active"
-    assert set(body) == {"id", "full_name", "email", "roles", "status", "created_at"}
+    assert set(body) == {
+        "id",
+        "full_name",
+        "email",
+        "phone",
+        "roles",
+        "status",
+        "created_at",
+    }
+    assert body["phone"] is None
 
     assert PASSWORD not in response.text
     assert user.password_hash not in response.text
