@@ -66,6 +66,7 @@ def list_users(
                 id=item.user.id,
                 full_name=item.user.full_name,
                 email=item.user.email,
+                phone=item.user.phone,
                 roles=list(item.roles),
                 status=item.user.status,
                 created_at=item.user.created_at,

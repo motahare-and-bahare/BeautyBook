@@ -68,6 +68,7 @@ class UserResponse(BaseModel):
     id: uuid.UUID
     full_name: str
     email: str
+    phone: str | None = None
     roles: list[str]
     status: str
     created_at: datetime

@@ -86,6 +86,20 @@ def test_a_non_admin_is_forbidden(api_client: TestClient, db_session: Session) -
     assert response.json()["error"]["code"] == "FORBIDDEN"
 
 
+def test_a_salon_owner_is_forbidden(api_client: TestClient, db_session: Session) -> None:
+    owner = create_user(
+        db_session,
+        email=unique_email("owner"),
+        roles=(Role.CUSTOMER, Role.SALON_OWNER),
+    )
+    sign_in(api_client, db_session, owner)
+
+    response = api_client.get(DASHBOARD_PATH)
+
+    assert response.status_code == 403
+    assert response.json()["error"]["code"] == "FORBIDDEN"
+
+
 def test_the_dashboard_returns_database_values_only(
     api_client: TestClient,
     db_session: Session,

@@ -84,7 +84,16 @@ def test_registration_creates_an_active_customer_with_a_session(
     assert body["created_at"]
 
     # The response is a safe summary: no hash, no session token, no password.
-    assert set(body) == {"id", "full_name", "email", "roles", "status", "created_at"}
+    assert set(body) == {
+        "id",
+        "full_name",
+        "email",
+        "phone",
+        "roles",
+        "status",
+        "created_at",
+    }
+    assert body["phone"] is None
     assert "password" not in response.text
     assert PASSWORD not in response.text
 

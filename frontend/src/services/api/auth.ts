@@ -4,6 +4,8 @@ export interface AuthUser {
   id: string
   full_name: string
   email: string
+  /** Optional contact number; `null` when the account never supplied one. */
+  phone?: string | null
   roles: string[]
   status: string
   created_at: string

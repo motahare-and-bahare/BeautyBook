@@ -173,6 +173,7 @@ def _user_response(user: User, roles: tuple[str, ...]) -> UserResponse:
         id=user.id,
         full_name=user.full_name,
         email=user.email,
+        phone=user.phone,
         roles=list(roles),
         status=user.status,
         created_at=user.created_at,

@@ -35,10 +35,12 @@ def create_user(
     email: str,
     roles: tuple[Role, ...] = (Role.CUSTOMER,),
     created_at: datetime | None = None,
+    phone: str | None = None,
 ) -> User:
     user = User(
         full_name="Listed User",
         email=email,
+        phone=phone,
         password_hash=hash_password(PASSWORD),
         status=UserStatus.ACTIVE.value,
     )
@@ -86,6 +88,7 @@ def test_lists_accounts_newest_first_with_roles_and_no_secrets(
         email=unique_email("newer"),
         roles=(Role.CUSTOMER, Role.SALON_OWNER),
         created_at=BASE_TIME + timedelta(minutes=2),
+        phone="09121234567",
     )
 
     response = api_client.get(USERS_PATH)
@@ -103,14 +106,38 @@ def test_lists_accounts_newest_first_with_roles_and_no_secrets(
         "id",
         "full_name",
         "email",
+        "phone",
         "roles",
         "status",
         "created_at",
     }
 
+    # The administrator export needs the contact number; an account without one says so with null.
+    assert by_id[str(newer.id)]["phone"] == "09121234567"
+    assert by_id[str(older.id)]["phone"] is None
+
     assert PASSWORD not in response.text
     assert "password_hash" not in response.text
     assert newer.password_hash not in response.text
+
+
+def test_a_phone_number_is_returned_for_export(
+    api_client: TestClient,
+    db_session: Session,
+) -> None:
+    create_admin(api_client, db_session)
+    create_user(
+        db_session,
+        email=unique_email("phone"),
+        phone="+989351234567",
+        created_at=BASE_TIME + timedelta(minutes=1),
+    )
+
+    response = api_client.get(USERS_PATH)
+
+    assert response.status_code == 200
+    phones = [item["phone"] for item in response.json()["items"]]
+    assert "+989351234567" in phones
 
 
 def test_pagination_returns_each_account_exactly_once(
