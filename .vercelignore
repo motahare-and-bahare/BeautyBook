@@ -1,0 +1,21 @@
+# Local-only files and reference material must not be uploaded to Vercel.
+# Keep every build input (package.json, package-lock.json, pyproject.toml, source) tracked.
+
+.git
+.github
+.venv
+**/__pycache__
+**/.pytest_cache
+**/.mypy_cache
+**/.ruff_cache
+backend/.venv
+backend/tests
+frontend/node_modules
+frontend/dist
+frontend/coverage
+docs
+scheduling-blueprint-1
+*.zip
+.env
+.env.*
+!.env.example
