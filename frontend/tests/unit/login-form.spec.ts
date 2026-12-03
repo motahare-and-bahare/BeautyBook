@@ -1,5 +1,6 @@
 import { flushPromises, mount, RouterLinkStub, type VueWrapper } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { createMemoryHistory, createRouter, type Router } from 'vue-router'
 
 import LoginPage from '@/modules/auth/pages/LoginPage.vue'
 import { authApi } from '@/services/api/auth'
@@ -24,9 +25,22 @@ const USER = {
   created_at: '2026-11-19T10:15:30Z',
 }
 
-function mountPage(): VueWrapper {
+function createTestRouter(): Router {
+  const Page = { template: '<div />' }
+  return createRouter({
+    history: createMemoryHistory(),
+    routes: [
+      { path: '/', redirect: { name: 'login' } },
+      { path: '/login', name: 'login', component: Page },
+      { path: '/register', name: 'register', component: Page },
+      { path: '/admin', name: 'admin-dashboard', component: Page },
+    ],
+  })
+}
+
+function mountPage(router: Router = createTestRouter()): VueWrapper {
   return mount(LoginPage, {
-    global: { stubs: { RouterLink: RouterLinkStub } },
+    global: { plugins: [router], stubs: { RouterLink: RouterLinkStub } },
   })
 }
 
@@ -59,6 +73,33 @@ describe('login page', () => {
     expect(wrapper.text()).toContain('فعال')
     expect(wrapper.text()).not.toContain('customer')
     expect(wrapper.text()).not.toContain('active')
+  })
+
+  it('sends an administrator straight to the admin dashboard instead of the confirmation panel', async () => {
+    loginMock.mockResolvedValue({ ...USER, roles: ['admin'] })
+    const router = createTestRouter()
+    const wrapper = mountPage(router)
+
+    await wrapper.get('#email').setValue('admin@beautybook.local')
+    await wrapper.get('#password').setValue(PASSWORD)
+    await submit(wrapper)
+
+    expect(router.currentRoute.value.name).toBe('admin-dashboard')
+    // The success panel never renders for an administrator.
+    expect(wrapper.text()).not.toContain('نقش‌ها')
+  })
+
+  it('keeps the confirmation panel for roles that have no dashboard yet', async () => {
+    loginMock.mockResolvedValue(USER)
+    const router = createTestRouter()
+    const wrapper = mountPage(router)
+
+    await wrapper.get('#email').setValue('sara@example.com')
+    await wrapper.get('#password').setValue(PASSWORD)
+    await submit(wrapper)
+
+    expect(router.currentRoute.value.name).not.toBe('admin-dashboard')
+    expect(wrapper.text()).toContain('خوش آمدید، Sara')
   })
 
   it('renders Persian labels and keeps Latin input content left to right', () => {
