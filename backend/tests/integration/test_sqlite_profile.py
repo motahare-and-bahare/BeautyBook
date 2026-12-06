@@ -16,7 +16,7 @@ from sqlalchemy import Engine, func, select, text
 from sqlalchemy.orm import sessionmaker
 
 from app.core.config import get_settings
-from app.infrastructure.database import Base, build_engine
+from app.infrastructure.database import Base, create_database_engine
 from app.modules.identity.models import AuthSession, User, UserRole
 
 CSRF_PATH = "/api/v1/auth/csrf"
@@ -28,7 +28,7 @@ PASSWORD = "correct horse battery staple"
 
 @pytest.fixture()
 def sqlite_engine(tmp_path: Path) -> Iterator[Engine]:
-    engine = build_engine(f"sqlite:///{tmp_path / 'profile.db'}")
+    engine = create_database_engine(f"sqlite:///{tmp_path / 'profile.db'}")
     Base.metadata.create_all(engine)
     try:
         yield engine

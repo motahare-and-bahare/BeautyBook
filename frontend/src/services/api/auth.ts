@@ -35,4 +35,9 @@ export const authApi = {
   me(): Promise<AuthUser> {
     return api.get<AuthUser>('/auth/me')
   },
+
+  /** Revoke the active session cookie on the server. */
+  logout(): Promise<void> {
+    return api.post<void>('/auth/logout', {})
+  },
 }

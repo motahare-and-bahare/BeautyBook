@@ -1,7 +1,7 @@
 """Identity HTTP endpoints.
 
-The CSRF bootstrap, customer registration, login, and current-user lookup are implemented in this
-step. Owner applications, logout, and the administrator endpoints follow in later steps.
+The CSRF bootstrap, customer registration, login, current-user lookup, and logout are implemented
+in this step. Owner applications and the administrator review endpoints follow in later steps.
 """
 
 from __future__ import annotations
@@ -17,7 +17,9 @@ from app.core.security import generate_csrf_token
 from app.infrastructure.database import get_session
 from app.modules.identity import service
 from app.modules.identity.dependencies import (
+    UNAUTHENTICATED_CODE,
     CurrentUserDep,
+    clear_session_cookie,
     require_csrf,
     set_csrf_cookie,
     set_session_cookie,
@@ -157,6 +159,34 @@ def me(current_user: CurrentUserDep) -> UserResponse:
     """
 
     return _user_response(current_user.user, current_user.roles)
+
+
+@router.post(
+    "/logout",
+    status_code=204,
+    dependencies=[Depends(require_csrf)],
+)
+def logout(request: Request, response: Response, session: DatabaseSession) -> None:
+    """Revoke the session behind the cookie and clear both browser cookies.
+
+    The session is resolved from the ``HttpOnly`` cookie, so a missing, unknown, expired, or
+    revoked session answers ``401 UNAUTHENTICATED`` without revealing which case occurred. A
+    CSRF failure is rejected before the handler and never revokes anything. Other sessions that
+    belong to the same user stay valid.
+    """
+
+    settings = get_settings()
+    try:
+        service.logout(session, request.cookies.get(settings.session_cookie_name))
+    except service.SessionInvalidError as error:
+        raise AppError(
+            UNAUTHENTICATED_CODE,
+            "Authentication is required.",
+            401,
+        ) from error
+
+    clear_session_cookie(response)
+    set_csrf_cookie(response, generate_csrf_token())
 
 
 def _start_session(response: Response, raw_session_token: str) -> None:
