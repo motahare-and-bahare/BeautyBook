@@ -7,17 +7,20 @@
  */
 
 import { defineStore } from 'pinia'
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 
 import { authApi, type AuthUser } from '@/services/api/auth'
 
 export const useAuthStore = defineStore('auth', () => {
   const user = ref<AuthUser | null>(null)
   const loaded = ref(false)
+  const isAuthenticated = computed(() => user.value !== null)
+  /** Convenience view for layouts that only need the role list. */
+  const roles = computed<string[]>(() => user.value?.roles ?? [])
 
   let pending: Promise<void> | null = null
 
-  async function load(): Promise<void> {
+  async function fetchUser(): Promise<void> {
     try {
       user.value = await authApi.me()
     } catch {
@@ -26,16 +29,31 @@ export const useAuthStore = defineStore('auth', () => {
     }
   }
 
-  /** Load the current user once per page load, even if several guards ask for it at once. */
-  async function ensureLoaded(): Promise<void> {
+  /**
+   * Resolve the current user once per page load.
+   *
+   * Concurrent callers share one request, and a completed load (successful or anonymous) is not
+   * repeated. Call `reload()` when the answer may have changed.
+   */
+  async function load(): Promise<void> {
     if (loaded.value) {
       return
     }
-    pending ??= load().finally(() => {
+    pending ??= fetchUser().finally(() => {
       loaded.value = true
       pending = null
     })
     return pending
+  }
+
+  /** Forget the cached answer and ask the server again, for example after a sign-in. */
+  async function reload(): Promise<void> {
+    loaded.value = false
+    return load()
+  }
+
+  async function ensureLoaded(): Promise<void> {
+    return load()
   }
 
   function hasRole(role: string): boolean {
@@ -47,5 +65,28 @@ export const useAuthStore = defineStore('auth', () => {
     loaded.value = true
   }
 
-  return { user, loaded, load, ensureLoaded, hasRole, setUser }
+  /**
+   * Revoke the session on the server, then clear local state.
+   *
+   * If the request fails the error is re-thrown and the user stays signed in, so a transient
+   * network problem never pretends the session is gone.
+   */
+  async function logout(): Promise<void> {
+    await authApi.logout()
+    user.value = null
+    loaded.value = true
+  }
+
+  return {
+    user,
+    loaded,
+    isAuthenticated,
+    roles,
+    load,
+    reload,
+    ensureLoaded,
+    hasRole,
+    setUser,
+    logout,
+  }
 })

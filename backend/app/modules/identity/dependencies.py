@@ -149,6 +149,19 @@ def set_csrf_cookie(response: Response, token: str) -> None:
     )
 
 
+def clear_session_cookie(response: Response) -> None:
+    """Delete the ``HttpOnly`` session cookie from the browser."""
+
+    settings = get_settings()
+    response.delete_cookie(
+        key=settings.session_cookie_name,
+        path="/",
+        httponly=True,
+        secure=settings.secure_cookies,
+        samesite="lax",
+    )
+
+
 def set_session_cookie(response: Response, raw_token: str) -> None:
     """Set the opaque session token in an ``HttpOnly`` cookie.
 

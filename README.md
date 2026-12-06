@@ -25,6 +25,11 @@ operational.
 > still pending.
 > The design has two separate public registration flows: customers and salon owners. Salon-owner
 > accounts require administrator approval; administrator accounts are never public.
+>
+> **Deployment preparation:** the repository root now contains a Vercel Services configuration
+> (`vercel.json`) that serves the Vite frontend and the FastAPI API from one origin. It is prepared,
+> not deployed, and not verified on Vercel. See `docs/DEPLOYMENT.md`. A Vercel preview is not a
+> production launch: the deferred F-001 security controls and F-018 still block public exposure.
 
 ---
 
@@ -98,7 +103,9 @@ BeautyBook/
 ├── README.md                  # This file
 ├── Task-List.md               # The single delivery queue and feature-intake gate
 ├── .gitignore
-├── backend/                   # FastAPI application (skeleton only for now)
+├── .vercelignore              # Files excluded from Vercel uploads
+├── vercel.json                # Vercel Services: Vite frontend + FastAPI backend
+├── backend/                   # FastAPI application
 │   ├── README.md
 │   ├── app/
 │   │   ├── api/v1/            # Versioned HTTP routers
@@ -119,7 +126,7 @@ BeautyBook/
 │       ├── unit/
 │       ├── integration/
 │       └── concurrency/
-├── frontend/                  # Vue 3 application (skeleton only for now)
+├── frontend/                  # Vue 3 application
 │   ├── README.md
 │   ├── src/
 │   │   ├── app/
@@ -144,6 +151,8 @@ BeautyBook/
 │   ├── ARCHITECTURE.md        # System architecture and technical design
 │   ├── SRS.md                 # Software requirements specification
 │   ├── ROADMAP.md             # Phases, milestones, and release gates
+│   ├── USER_JOURNEY.md        # End-to-end customer, owner, and administrator journey
+│   ├── DEPLOYMENT.md          # Vercel Services deployment runbook
 │   ├── adr/                   # Architecture Decision Records
 │   │   ├── README.md
 │   │   ├── 0001-modular-monolith.md
@@ -155,7 +164,8 @@ BeautyBook/
 │   │   ├── 0007-frontend-styling.md
 │   │   ├── 0008-money-representation.md
 │   │   ├── 0009-authorization-model.md
-│   │   └── 0010-role-assignment.md
+│   │   ├── 0010-role-assignment.md
+│   │   └── 0011-vercel-deployment.md
 │   ├── features/              # One folder per feature, created during intake
 │   │   ├── README.md
 │   │   └── F-001-authentication/
@@ -189,6 +199,8 @@ Read these in order:
 4. **`docs/ROADMAP.md`** - the order in which the product will be built.
 5. **`Task-List.md`** - the current backlog and task statuses.
 6. **`docs/adr/`** - the important technical decisions and their trade-offs.
+7. **`docs/USER_JOURNEY.md`** - the end-to-end customer, owner, and administrator journey.
+8. **`docs/DEPLOYMENT.md`** - the Vercel Services deployment runbook.
 
 Feature-specific documents live in:
 
@@ -420,6 +432,13 @@ proxies `/api` to `http://127.0.0.1:8000`, so both pages use the real backend an
 Customer registration, login, `/auth/me`, and the administrator bootstrap command are implemented.
 Logout, the account dashboard, the owner application journey, the administrator review queue, and
 the administrator user list (`GET /admin/users`, F-014) are the remaining steps.
+
+### Deployment (Vercel)
+
+The repository root contains a Vercel Services configuration (`vercel.json`) that serves the Vite
+frontend and the FastAPI API from one origin. It is prepared but has **not** been deployed or
+verified on Vercel. Follow `docs/DEPLOYMENT.md`; do not publish a public production deployment until
+the deferred F-001 controls and F-018 are complete.
 
 ---
 

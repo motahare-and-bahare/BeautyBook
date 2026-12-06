@@ -222,6 +222,27 @@ def revoke_session(
     logger.info("session_revoked session_id=%s", auth_session.id)
 
 
+def logout(
+    session: Session,
+    raw_token: str | None,
+    *,
+    now: datetime | None = None,
+) -> None:
+    """Revoke the session carried by ``raw_token`` and commit.
+
+    Missing, unknown, expired, revoked, and inactive-account sessions all raise
+    ``SessionInvalidError`` so the HTTP layer can answer with the same ``401``. The token itself
+    is never logged.
+    """
+
+    if not raw_token:
+        raise SessionInvalidError("missing")
+
+    auth_session, _ = resolve_session(session, raw_token, now=now)
+    revoke_session(session, auth_session, now=now)
+    session.commit()
+
+
 def _is_duplicate_email(error: IntegrityError) -> bool:
     """Tell an email collision apart from other integrity failures.
 

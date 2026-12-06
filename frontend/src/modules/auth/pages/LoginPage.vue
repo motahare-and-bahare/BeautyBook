@@ -1,10 +1,13 @@
 <script setup lang="ts">
-import { computed, nextTick, reactive, ref } from 'vue'
-import { RouterLink, useRouter } from 'vue-router'
+import { computed, nextTick, onMounted, reactive, ref } from 'vue'
+import { getActivePinia } from 'pinia'
+import { RouterLink, useRoute, useRouter } from 'vue-router'
 
 import { fieldErrorLabel, roleLabels, statusLabel } from '@/modules/auth/labels'
 import { authApi, type AuthUser } from '@/services/api/auth'
 import { ApiError } from '@/services/api/client'
+import { useAuthStore } from '@/stores/auth'
+import { safeRedirect } from '@/utils/redirect'
 
 type FieldName = 'email' | 'password'
 
@@ -18,17 +21,32 @@ const errors = reactive<Record<FieldName, string>>({
   password: '',
 })
 
+const route = useRoute()
 const router = useRouter()
+// Tests mount the page without a Pinia instance; the page still works without shared state.
+const auth = getActivePinia() ? useAuthStore() : null
+
 const formElement = ref<HTMLFormElement | null>(null)
 const user = ref<AuthUser | null>(null)
 const formError = ref('')
 const submitting = ref(false)
+const signingOut = ref(false)
+const showPassword = ref(false)
+const shakeForm = ref(false)
+const pageLoading = ref(Boolean(auth && !auth.loaded))
 
 const firstName = computed(() => user.value?.full_name.trim().split(/\s+/)[0] ?? '')
 
 function clearErrors(): void {
   errors.email = ''
   errors.password = ''
+}
+
+function triggerShake(): void {
+  shakeForm.value = false
+  requestAnimationFrame(() => {
+    shakeForm.value = true
+  })
 }
 
 function validate(): boolean {
@@ -60,13 +78,15 @@ async function focusFirstInvalid(): Promise<void> {
 function loginMessage(error: ApiError): string {
   switch (error.code) {
     case 'INVALID_CREDENTIALS':
-      return 'ایمیل یا رمز عبور نادرست است.'
+      return 'ایمیل یا رمز عبور نادرست است. لطفاً اطلاعات خود را بررسی کنید و دوباره تلاش کنید.'
     case 'ACCOUNT_PENDING_APPROVAL':
       return 'درخواست سالن‌داری شما هنوز در حال بررسی است. پس از تأیید می‌توانید وارد شوید.'
     case 'ACCOUNT_REJECTED':
       return 'این حساب تأیید نشده است. اگر فکر می‌کنید اشتباهی رخ داده با پشتیبانی تماس بگیرید.'
     case 'ACCOUNT_SUSPENDED':
       return 'این حساب تعلیق شده است. برای کمک با پشتیبانی تماس بگیرید.'
+    case 'RATE_LIMITED':
+      return 'تعداد تلاش‌های ورود بیش از حد مجاز است. لطفاً کمی بعد دوباره تلاش کنید.'
     case 'CSRF_INVALID':
       return 'توکن امنیتی شما منقضی شده است. لطفاً دوباره تلاش کنید.'
     case 'VALIDATION_ERROR':
@@ -92,10 +112,24 @@ function applyError(error: unknown): void {
   formError.value = loginMessage(error)
 }
 
+async function routeSignedInUser(signedIn: AuthUser): Promise<boolean> {
+  const redirectTarget = safeRedirect(route.query.redirect, '')
+  if (signedIn.roles.includes('admin')) {
+    await router.push(redirectTarget || { name: 'admin-dashboard' })
+    return true
+  }
+  if (redirectTarget && !redirectTarget.startsWith('/admin')) {
+    await router.push(redirectTarget)
+    return true
+  }
+  return false
+}
+
 async function submit(): Promise<void> {
   formError.value = ''
 
   if (!validate()) {
+    triggerShake()
     await focusFirstInvalid()
     return
   }
@@ -107,21 +141,65 @@ async function submit(): Promise<void> {
       password: form.password,
     })
 
-    // Administrators land on the admin dashboard the moment they sign in; other roles keep the
-    // confirmation panel because their dashboards do not exist yet.
-    if (signedIn.roles.includes('admin')) {
-      await router.push({ name: 'admin-dashboard' })
+    auth?.setUser(signedIn)
+
+    if (await routeSignedInUser(signedIn)) {
       return
     }
 
     user.value = signedIn
   } catch (error) {
     applyError(error)
+    triggerShake()
     await focusFirstInvalid()
   } finally {
     submitting.value = false
   }
 }
+
+async function signOut(): Promise<void> {
+  if (signingOut.value) {
+    return
+  }
+  signingOut.value = true
+  formError.value = ''
+  try {
+    if (auth) {
+      await auth.logout()
+    } else if (typeof authApi.logout === 'function') {
+      await authApi.logout()
+    }
+    // Only clear local state after the server confirms the revocation. On a network failure the
+    // user stays signed in and can try again.
+    user.value = null
+    form.password = ''
+  } catch (error) {
+    formError.value =
+      error instanceof ApiError && error.code === 'NETWORK_ERROR'
+        ? 'ارتباط با سرور برقرار نشد. اتصال خود را بررسی کنید و دوباره تلاش کنید.'
+        : 'خروج از حساب ناموفق بود. لطفاً دوباره تلاش کنید.'
+  } finally {
+    signingOut.value = false
+  }
+}
+
+onMounted(async () => {
+  if (!auth) {
+    pageLoading.value = false
+    return
+  }
+  try {
+    await auth.ensureLoaded()
+    if (auth.user) {
+      if (await routeSignedInUser(auth.user)) {
+        return
+      }
+      user.value = auth.user
+    }
+  } finally {
+    pageLoading.value = false
+  }
+})
 </script>
 
 <template>
@@ -141,7 +219,27 @@ async function submit(): Promise<void> {
           </p>
         </header>
 
-        <section v-if="user" class="success" role="status" aria-live="polite">
+        <section
+          v-if="pageLoading"
+          class="login-skeleton"
+          role="status"
+          aria-busy="true"
+          aria-label="در حال آماده‌سازی فرم ورود"
+        >
+          <span class="visually-hidden">در حال بررسی وضعیت نشست…</span>
+          <div class="sk-field">
+            <span class="sk-bar sk-label"></span>
+            <span class="sk-bar sk-input"></span>
+          </div>
+          <div class="sk-field">
+            <span class="sk-bar sk-label"></span>
+            <span class="sk-bar sk-input"></span>
+          </div>
+          <span class="sk-bar sk-btn"></span>
+          <span class="sk-bar sk-note"></span>
+        </section>
+
+        <section v-else-if="user" class="success" role="status" aria-live="polite">
           <span class="success-icon" aria-hidden="true">✓</span>
           <h2>خوش آمدید، {{ firstName }}.</h2>
           <p>
@@ -159,19 +257,29 @@ async function submit(): Promise<void> {
             </div>
           </dl>
 
+          <p v-if="formError" class="form-alert" role="alert">{{ formError }}</p>
+
           <p class="success-note">داشبورد حساب در مرحلهٔ بعدی فرانت‌اند اضافه می‌شود.</p>
+          <button class="logout-btn" type="button" :disabled="signingOut" @click="signOut">
+            {{ signingOut ? 'در حال خروج…' : 'خروج از حساب' }}
+          </button>
         </section>
 
         <template v-else>
-          <div v-if="formError" class="form-alert" role="alert">
-            {{ formError }}
-          </div>
+          <Transition name="alert-pop">
+            <div v-if="formError" class="form-alert" role="alert">
+              <span class="alert-icon" aria-hidden="true">!</span>
+              <span>{{ formError }}</span>
+            </div>
+          </Transition>
 
           <form
             ref="formElement"
             class="form"
+            :class="{ 'form--shake': shakeForm }"
             novalidate
             :aria-busy="submitting"
+            @animationend="shakeForm = false"
             @submit.prevent="submit"
           >
             <div class="field" :class="{ 'field--invalid': errors.email }">
@@ -187,25 +295,48 @@ async function submit(): Promise<void> {
                 :aria-invalid="errors.email ? 'true' : undefined"
                 :aria-describedby="errors.email ? 'email-error' : undefined"
               />
-              <p v-if="errors.email" id="email-error" class="field-error">{{ errors.email }}</p>
+              <Transition name="error-slide">
+                <p v-if="errors.email" id="email-error" class="field-error">{{ errors.email }}</p>
+              </Transition>
             </div>
 
             <div class="field" :class="{ 'field--invalid': errors.password }">
               <label for="password">رمز عبور</label>
-              <input
-                id="password"
-                v-model="form.password"
-                type="password"
-                dir="ltr"
-                autocomplete="current-password"
-                placeholder="رمز عبور خود را وارد کنید"
-                required
-                :aria-invalid="errors.password ? 'true' : undefined"
-                :aria-describedby="errors.password ? 'password-error' : undefined"
-              />
-              <p v-if="errors.password" id="password-error" class="field-error">
-                {{ errors.password }}
-              </p>
+              <div class="password-wrap">
+                <input
+                  id="password"
+                  v-model="form.password"
+                  :type="showPassword ? 'text' : 'password'"
+                  dir="ltr"
+                  autocomplete="current-password"
+                  placeholder="رمز عبور خود را وارد کنید"
+                  required
+                  :aria-invalid="errors.password ? 'true' : undefined"
+                  :aria-describedby="errors.password ? 'password-error' : undefined"
+                />
+                <button
+                  type="button"
+                  class="toggle-password"
+                  :aria-label="showPassword ? 'پنهان کردن رمز عبور' : 'نمایش رمز عبور'"
+                  :aria-pressed="showPassword"
+                  @click="showPassword = !showPassword"
+                >
+                  <svg v-if="showPassword" viewBox="0 0 24 24" aria-hidden="true">
+                    <path
+                      d="M17.94 17.94A10.94 10.94 0 0 1 12 20c-7 0-11-8-11-8a21.8 21.8 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a21.8 21.8 0 0 1-2.16 3.19M1 1l22 22M14.12 14.12a3 3 0 1 1-4.24-4.24"
+                    />
+                  </svg>
+                  <svg v-else viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
+                    <circle cx="12" cy="12" r="3" />
+                  </svg>
+                </button>
+              </div>
+              <Transition name="error-slide">
+                <p v-if="errors.password" id="password-error" class="field-error">
+                  {{ errors.password }}
+                </p>
+              </Transition>
             </div>
 
             <button class="submit" type="submit" :disabled="submitting">
@@ -220,7 +351,7 @@ async function submit(): Promise<void> {
           </form>
         </template>
 
-        <footer v-if="!user" class="card-footer">
+        <footer v-if="!pageLoading && !user" class="card-footer">
           <span>تازه به بیوتی‌بوک آمده‌اید؟</span>
           <RouterLink class="footer-link" to="/register">ساخت حساب مشتری</RouterLink>
         </footer>
@@ -251,7 +382,6 @@ async function submit(): Promise<void> {
   background-size: cover;
 }
 
-/* Darkens the photograph just enough for the glass card and the gold text to stay readable. */
 .login-scrim {
   position: absolute;
   inset: 0;
@@ -285,10 +415,9 @@ async function submit(): Promise<void> {
     0 0 0 1px rgb(0 0 0 / 18%);
   backdrop-filter: blur(22px) saturate(135%);
   -webkit-backdrop-filter: blur(22px) saturate(135%);
-  animation: card-in 850ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: card-in 750ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
-/* Hairline of gold along the top edge, like a foiled invitation card. */
 .login-card::before {
   position: absolute;
   top: -1px;
@@ -303,7 +432,6 @@ async function submit(): Promise<void> {
   text-align: center;
 }
 
-/* The wordmark stays Latin, so wide tracking and uppercase are intentional here. */
 .brand {
   display: inline-block;
   color: var(--gold-soft);
@@ -313,6 +441,17 @@ async function submit(): Promise<void> {
   text-decoration: none;
   text-transform: uppercase;
   text-shadow: 0 0 18px rgb(243 223 162 / 35%);
+  border-radius: 0.35rem;
+}
+
+.brand:focus-visible,
+.footer-link:focus-visible,
+.submit:focus-visible,
+.toggle-password:focus-visible,
+.logout-btn:focus-visible {
+  outline: 2px solid var(--gold-soft);
+  outline-offset: 2px;
+  box-shadow: none;
 }
 
 .brand-rule {
@@ -347,10 +486,64 @@ async function submit(): Promise<void> {
   line-height: 1.9;
 }
 
+/* Skeleton Loader */
+.login-skeleton {
+  display: grid;
+  gap: 1.15rem;
+  margin-top: 1.75rem;
+}
+
+.sk-field {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.sk-bar {
+  display: block;
+  border-radius: 0.85rem;
+  background: linear-gradient(
+    90deg,
+    rgb(243 223 162 / 8%) 25%,
+    rgb(243 223 162 / 22%) 50%,
+    rgb(243 223 162 / 8%) 75%
+  );
+  background-size: 200% 100%;
+  animation: glass-shimmer 1.4s ease-in-out infinite;
+}
+
+.sk-label {
+  width: 4.5rem;
+  height: 0.85rem;
+  border-radius: 0.4rem;
+}
+
+.sk-input {
+  width: 100%;
+  height: 3.15rem;
+}
+
+.sk-btn {
+  width: 100%;
+  height: 3.3rem;
+  margin-top: 0.3rem;
+  border-radius: 0.9rem;
+}
+
+.sk-note {
+  width: 76%;
+  height: 0.75rem;
+  margin-inline: auto;
+  border-radius: 0.4rem;
+}
+
 .form {
   display: grid;
   gap: 1.15rem;
   margin-top: 1.75rem;
+}
+
+.form--shake {
+  animation: gentle-shake 360ms cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
 }
 
 .field {
@@ -363,6 +556,12 @@ async function submit(): Promise<void> {
   font-size: 0.9rem;
   font-weight: 700;
   letter-spacing: 0.02em;
+}
+
+.password-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
 }
 
 .field input {
@@ -379,6 +578,10 @@ async function submit(): Promise<void> {
     box-shadow 200ms ease;
 }
 
+.password-wrap input {
+  padding-inline-end: 2.85rem;
+}
+
 .field input::placeholder {
   color: #f7efe3;
   opacity: 0.6;
@@ -393,8 +596,46 @@ async function submit(): Promise<void> {
   background: rgb(10 6 8 / 52%);
   border-color: var(--gold-soft);
   box-shadow:
-    0 0 0 3px rgb(217 180 90 / 18%),
+    0 0 0 3px rgb(217 180 90 / 26%),
     0 0 24px rgb(217 180 90 / 22%);
+}
+
+.field input:focus-visible {
+  outline: 2px solid var(--gold-soft);
+  outline-offset: 2px;
+}
+
+.toggle-password {
+  position: absolute;
+  inset-inline-end: 0.5rem;
+  display: grid;
+  width: 2.2rem;
+  height: 2.2rem;
+  place-items: center;
+  padding: 0;
+  color: rgb(243 223 162 / 78%);
+  background: transparent;
+  border: 0;
+  border-radius: 0.55rem;
+  cursor: pointer;
+  transition:
+    color 150ms ease,
+    background 150ms ease;
+}
+
+.toggle-password:hover {
+  color: var(--gold-bright);
+  background: rgb(243 223 162 / 14%);
+}
+
+.toggle-password svg {
+  width: 1.15rem;
+  height: 1.15rem;
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.8;
 }
 
 .field--invalid input {
@@ -415,16 +656,56 @@ async function submit(): Promise<void> {
 }
 
 .form-alert {
-  padding: 0.8rem 1rem;
+  display: flex;
+  align-items: flex-start;
+  gap: 0.65rem;
+  padding: 0.85rem 1rem;
   margin-top: 1.5rem;
   color: #ffdada;
-  background: rgb(128 20 34 / 38%);
-  border: 1px solid rgb(255 142 142 / 38%);
+  background: rgb(128 20 34 / 42%);
+  border: 1px solid rgb(255 142 142 / 42%);
   border-radius: 0.85rem;
   font-size: 0.85rem;
   line-height: 1.85;
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
+}
+
+.success .form-alert {
+  margin-top: 0;
+  text-align: start;
+}
+
+.alert-icon {
+  display: grid;
+  flex: 0 0 auto;
+  width: 1.3rem;
+  height: 1.3rem;
+  margin-top: 0.2rem;
+  place-items: center;
+  color: #520a14;
+  background: #ffb4b4;
+  border-radius: 50%;
+  font-size: 0.75rem;
+  font-weight: 900;
+}
+
+/* Smooth error transitions */
+.alert-pop-enter-active,
+.alert-pop-leave-active,
+.error-slide-enter-active,
+.error-slide-leave-active {
+  transition:
+    opacity 220ms ease,
+    transform 220ms ease;
+}
+
+.alert-pop-enter-from,
+.alert-pop-leave-to,
+.error-slide-enter-from,
+.error-slide-leave-to {
+  opacity: 0;
+  transform: translateY(-4px);
 }
 
 .submit {
@@ -437,7 +718,13 @@ async function submit(): Promise<void> {
   margin-top: 0.3rem;
   padding: 0.9rem 1.25rem;
   color: #1b1206;
-  background: linear-gradient(135deg, var(--gold-bright) 0%, #e6c96f 34%, #c9a233 66%, var(--gold-deep) 100%);
+  background: linear-gradient(
+    135deg,
+    var(--gold-bright) 0%,
+    #e6c96f 34%,
+    #c9a233 66%,
+    var(--gold-deep) 100%
+  );
   border: 1px solid rgb(255 240 190 / 55%);
   border-radius: 0.9rem;
   box-shadow:
@@ -446,6 +733,7 @@ async function submit(): Promise<void> {
   font-size: 1.05rem;
   font-weight: 800;
   letter-spacing: 0.01em;
+  white-space: nowrap;
   cursor: pointer;
   transition:
     filter 220ms ease,
@@ -577,7 +865,36 @@ async function submit(): Promise<void> {
 }
 
 .success-note {
-  margin: 0 !important;
+  margin: 0 0 1.15rem !important;
+}
+
+.logout-btn {
+  display: inline-flex;
+  min-height: 2.6rem;
+  align-items: center;
+  justify-content: center;
+  padding: 0.55rem 1.25rem;
+  color: var(--gold-soft);
+  background: rgb(255 255 255 / 8%);
+  border: 1px solid rgb(243 223 162 / 32%);
+  border-radius: 0.75rem;
+  font-size: 0.88rem;
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background 160ms ease,
+    border-color 160ms ease;
+}
+
+.logout-btn:hover:not(:disabled) {
+  background: rgb(243 223 162 / 16%);
+  border-color: var(--gold-soft);
+}
+
+.logout-btn:disabled {
+  opacity: 0.65;
+  cursor: wait;
 }
 
 @keyframes card-in {
@@ -591,6 +908,33 @@ async function submit(): Promise<void> {
     opacity: 1;
     transform: none;
     filter: blur(0);
+  }
+}
+
+@keyframes glass-shimmer {
+  0% {
+    background-position: 200% 0;
+  }
+
+  100% {
+    background-position: -200% 0;
+  }
+}
+
+@keyframes gentle-shake {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+
+  20%,
+  60% {
+    transform: translateX(-5px);
+  }
+
+  40%,
+  80% {
+    transform: translateX(5px);
   }
 }
 
@@ -612,11 +956,17 @@ async function submit(): Promise<void> {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .login-card {
+  .login-card,
+  .sk-bar,
+  .form--shake {
     animation: none;
   }
 
-  .submit {
+  .submit,
+  .alert-pop-enter-active,
+  .alert-pop-leave-active,
+  .error-slide-enter-active,
+  .error-slide-leave-active {
     transition: none;
   }
 
