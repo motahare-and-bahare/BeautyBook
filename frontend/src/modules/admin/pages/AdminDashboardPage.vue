@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import { RouterLink } from 'vue-router'
 import Chart from 'chart.js/auto'
 
 import AdminLayout from '@/modules/admin/components/AdminLayout.vue'
@@ -56,6 +57,8 @@ const cards = computed(() => {
       icon: 'scissors',
       accent: '#c98a3c',
       soft: '#fdf1e0',
+      actionTo: '/admin/users',
+      actionLabel: 'مشاهده کاربران',
     },
     {
       key: 'active-services',
@@ -228,9 +231,20 @@ onBeforeUnmount(destroyCharts)
     title="داشبورد"
     subtitle="نمای کلی حساب‌ها و روند رشد کاربران بیوتی‌بوک. همهٔ اعداد مستقیماً از دیتابیس خوانده می‌شوند."
   >
-    <div v-if="loading" class="state" role="status">
-      <span class="spinner" aria-hidden="true"></span>
-      در حال دریافت آمار داشبورد…
+    <div v-if="loading" class="skeleton-wrap" role="status" aria-busy="true">
+      <p class="visually-hidden">در حال دریافت آمار داشبورد…</p>
+      <div class="stats-grid" aria-hidden="true">
+        <div v-for="i in 4" :key="i" class="skeleton-card">
+          <div class="skeleton-line skeleton-icon"></div>
+          <div class="skeleton-line skeleton-short"></div>
+          <div class="skeleton-line skeleton-num"></div>
+          <div class="skeleton-line skeleton-mid"></div>
+        </div>
+      </div>
+      <div class="charts-grid" aria-hidden="true">
+        <div class="skeleton-panel"></div>
+        <div class="skeleton-panel"></div>
+      </div>
     </div>
 
     <div v-else-if="failed" class="alert" role="alert">
@@ -239,6 +253,12 @@ onBeforeUnmount(destroyCharts)
     </div>
 
     <template v-else>
+      <div class="toolbar">
+        <button class="refresh-btn" type="button" :disabled="loading" @click="load">
+          به‌روزرسانی آمار
+        </button>
+      </div>
+
       <section class="stats-grid" aria-label="آمار کلی">
         <article
           v-for="card in cards"
@@ -251,7 +271,12 @@ onBeforeUnmount(destroyCharts)
           </span>
           <p class="stat-label">{{ card.label }}</p>
           <p class="stat-value">{{ formatNumber(card.value) }}</p>
-          <p class="stat-note">{{ card.note }}</p>
+          <div class="stat-foot">
+            <p class="stat-note">{{ card.note }}</p>
+            <RouterLink v-if="card.actionTo" class="card-link" :to="card.actionTo">
+              {{ card.actionLabel }}
+            </RouterLink>
+          </div>
         </article>
       </section>
 
@@ -285,6 +310,37 @@ onBeforeUnmount(destroyCharts)
 </template>
 
 <style scoped>
+.toolbar {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: var(--space-3);
+}
+
+.refresh-btn {
+  padding: 0.45rem var(--space-3);
+  color: var(--color-primary-strong);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  font-size: var(--text-xs);
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    border-color 140ms ease,
+    background 140ms ease;
+}
+
+.refresh-btn:hover:not(:disabled) {
+  border-color: var(--color-primary);
+  background: var(--color-primary-soft);
+}
+
+.refresh-btn:disabled {
+  opacity: 0.65;
+  cursor: wait;
+}
+
 .stats-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -293,11 +349,13 @@ onBeforeUnmount(destroyCharts)
 
 .stat-card {
   position: relative;
+  display: flex;
+  flex-direction: column;
   padding: var(--space-5);
   background: var(--color-surface);
-  border: 1px solid rgb(36 26 31 / 6%);
+  border: 1px solid rgb(36 26 31 / 8%);
   border-radius: var(--radius-lg);
-  box-shadow: 0 14px 32px rgb(36 26 31 / 9%);
+  box-shadow: var(--shadow-sm);
   overflow: hidden;
 }
 
@@ -341,10 +399,20 @@ onBeforeUnmount(destroyCharts)
 }
 
 .stat-value {
-  margin: 0 0 var(--space-1);
+  margin: 0 0 var(--space-2);
   font-size: var(--text-3xl);
   font-weight: 800;
   line-height: 1.15;
+  font-variant-numeric: tabular-nums;
+}
+
+.stat-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  margin-top: auto;
 }
 
 .stat-note {
@@ -352,6 +420,18 @@ onBeforeUnmount(destroyCharts)
   color: var(--color-text-muted);
   font-size: var(--text-xs);
   line-height: 1.7;
+}
+
+.card-link {
+  color: var(--color-primary-strong);
+  font-size: var(--text-xs);
+  font-weight: 700;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.card-link:hover {
+  text-decoration: underline;
 }
 
 .charts-grid {
@@ -364,9 +444,9 @@ onBeforeUnmount(destroyCharts)
 .panel {
   padding: var(--space-5);
   background: var(--color-surface);
-  border: 1px solid rgb(36 26 31 / 6%);
+  border: 1px solid rgb(36 26 31 / 8%);
   border-radius: var(--radius-lg);
-  box-shadow: 0 14px 32px rgb(36 26 31 / 9%);
+  box-shadow: var(--shadow-sm);
 }
 
 .panel-head {
@@ -393,16 +473,55 @@ onBeforeUnmount(destroyCharts)
   height: 280px;
 }
 
-.state {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
+.skeleton-wrap {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.skeleton-card,
+.skeleton-panel {
   padding: var(--space-5);
-  color: var(--color-text-muted);
   background: var(--color-surface);
-  border: 1px solid var(--color-border);
+  border: 1px solid rgb(36 26 31 / 8%);
   border-radius: var(--radius-lg);
-  font-size: var(--text-sm);
+}
+
+.skeleton-panel {
+  min-height: 340px;
+  background: linear-gradient(90deg, #fff 25%, #f4ebee 50%, #fff 75%);
+  background-size: 200% 100%;
+  animation: shimmer 1.4s ease-in-out infinite;
+}
+
+.skeleton-line {
+  border-radius: var(--radius-sm);
+  background: linear-gradient(90deg, #f1e6ea 25%, #e7d9de 50%, #f1e6ea 75%);
+  background-size: 200% 100%;
+  animation: shimmer 1.4s ease-in-out infinite;
+}
+
+.skeleton-icon {
+  width: 2.75rem;
+  height: 2.75rem;
+  margin-bottom: var(--space-4);
+  border-radius: 0.9rem;
+}
+
+.skeleton-short {
+  width: 55%;
+  height: 0.9rem;
+  margin-bottom: var(--space-3);
+}
+
+.skeleton-num {
+  width: 35%;
+  height: 2.1rem;
+  margin-bottom: var(--space-3);
+}
+
+.skeleton-mid {
+  width: 78%;
+  height: 0.75rem;
 }
 
 .alert {
@@ -430,18 +549,12 @@ onBeforeUnmount(destroyCharts)
   cursor: pointer;
 }
 
-.spinner {
-  width: 1rem;
-  height: 1rem;
-  border: 2px solid var(--color-border);
-  border-top-color: var(--color-primary);
-  border-radius: 999px;
-  animation: spin 700ms linear infinite;
-}
-
-@keyframes spin {
-  to {
-    transform: rotate(360deg);
+@keyframes shimmer {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
   }
 }
 
@@ -462,8 +575,9 @@ onBeforeUnmount(destroyCharts)
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .spinner {
-    animation-duration: 1600ms;
+  .skeleton-line,
+  .skeleton-panel {
+    animation: none;
   }
 }
 </style>

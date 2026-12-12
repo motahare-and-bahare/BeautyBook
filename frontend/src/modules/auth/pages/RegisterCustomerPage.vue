@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, reactive, ref } from 'vue'
+import { getActivePinia } from 'pinia'
 import { RouterLink } from 'vue-router'
 
 import AuthLayout from '@/modules/auth/components/AuthLayout.vue'
@@ -7,6 +8,7 @@ import FormField from '@/modules/auth/components/FormField.vue'
 import { fieldErrorLabel, roleLabels, statusLabel } from '@/modules/auth/labels'
 import { authApi, type AuthUser } from '@/services/api/auth'
 import { ApiError } from '@/services/api/client'
+import { useAuthStore } from '@/stores/auth'
 
 type FieldName = 'full_name' | 'email' | 'password' | 'confirm_password'
 
@@ -29,8 +31,16 @@ const user = ref<AuthUser | null>(null)
 const formError = ref('')
 const showLoginLink = ref(false)
 const submitting = ref(false)
+const signingOut = ref(false)
 
+const numberFormatter = new Intl.NumberFormat('fa-IR')
 const firstName = computed(() => user.value?.full_name.trim().split(/\s+/)[0] ?? '')
+const passwordHint = computed(() => {
+  if (form.password.length > 0 && form.password.length < 12) {
+    return `حداقل ۱۲ کاراکتر (${numberFormatter.format(form.password.length)} از ۱۲ کاراکتر وارد شده است).`
+  }
+  return 'حداقل ۱۲ کاراکتر. استفاده از عدد و نماد آزاد است.'
+})
 
 function clearErrors(): void {
   errors.full_name = ''
@@ -104,6 +114,8 @@ function registrationMessage(error: ApiError): string {
   switch (error.code) {
     case 'EMAIL_ALREADY_REGISTERED':
       return 'حسابی با این ایمیل از قبل وجود دارد. به جای ثبت‌نام وارد شوید.'
+    case 'RATE_LIMITED':
+      return 'تعداد تلاش‌های ثبت‌نام بیش از حد مجاز است. لطفاً کمی بعد دوباره تلاش کنید.'
     case 'VALIDATION_ERROR':
       return 'فیلدهای مشخص‌شده را بررسی کنید و دوباره تلاش کنید.'
     case 'CSRF_INVALID':
@@ -141,16 +153,37 @@ async function submit(): Promise<void> {
 
   submitting.value = true
   try {
-    user.value = await authApi.registerCustomer({
+    const created = await authApi.registerCustomer({
       full_name: form.fullName.trim(),
       email: form.email.trim().toLowerCase(),
       password: form.password,
     })
+    if (getActivePinia()) {
+      useAuthStore().setUser(created)
+    }
+    user.value = created
   } catch (error) {
     applyError(error)
     await focusFirstInvalid()
   } finally {
     submitting.value = false
+  }
+}
+
+async function signOut(): Promise<void> {
+  if (signingOut.value) return
+  signingOut.value = true
+  try {
+    if (getActivePinia()) {
+      await useAuthStore().logout()
+    } else if (typeof authApi.logout === 'function') {
+      await authApi.logout()
+    }
+  } finally {
+    user.value = null
+    form.password = ''
+    form.confirmPassword = ''
+    signingOut.value = false
   }
 }
 </script>
@@ -182,7 +215,17 @@ async function submit(): Promise<void> {
       </dl>
 
       <p class="success-note">داشبورد حساب در مرحلهٔ بعدی فرانت‌اند اضافه می‌شود.</p>
-      <RouterLink class="button-secondary" to="/login">بازگشت به ورود</RouterLink>
+      <div class="success-actions">
+        <RouterLink class="button-secondary" to="/login">بازگشت به ورود</RouterLink>
+        <button
+          class="button-ghost"
+          type="button"
+          :disabled="signingOut"
+          @click="signOut"
+        >
+          {{ signingOut ? 'در حال خروج…' : 'خروج از حساب' }}
+        </button>
+      </div>
     </section>
 
     <template v-else>
@@ -230,7 +273,7 @@ async function submit(): Promise<void> {
           dir="ltr"
           autocomplete="new-password"
           placeholder="یک رمز عبور قوی بسازید"
-          hint="حداقل ۱۲ کاراکتر. استفاده از عدد و نماد آزاد است."
+          :hint="passwordHint"
           :error="errors.password"
           required
         />
@@ -403,18 +446,48 @@ async function submit(): Promise<void> {
   margin-bottom: var(--space-4) !important;
 }
 
-.button-secondary {
+.success-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-3);
+}
+
+.button-secondary,
+.button-ghost {
   display: inline-flex;
   min-height: 2.6rem;
   align-items: center;
   justify-content: center;
   padding: 0.6rem var(--space-4);
-  color: var(--color-primary-strong);
-  background: var(--color-primary-soft);
   border-radius: var(--radius-md);
   font-size: var(--text-sm);
   font-weight: 700;
+  white-space: nowrap;
   text-decoration: none;
+}
+
+.button-secondary {
+  color: var(--color-primary-strong);
+  background: var(--color-primary-soft);
+}
+
+.button-ghost {
+  color: var(--color-text-muted);
+  background: transparent;
+  border: 1px solid var(--color-border);
+  cursor: pointer;
+}
+
+.button-ghost:hover:not(:disabled) {
+  color: var(--color-text);
+  border-color: #cfb6c0;
+}
+
+.button-ghost:disabled {
+  opacity: 0.65;
+  cursor: wait;
 }
 
 @keyframes spin {

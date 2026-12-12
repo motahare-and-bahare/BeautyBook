@@ -11,7 +11,7 @@ import { RouterLink } from 'vue-router'
         این صفحه فقط برای کاربران با نقش مدیر در دسترس است. اگر فکر می‌کنید اشتباهی رخ داده، با
         پشتیبانی تماس بگیرید.
       </p>
-      <RouterLink class="link" to="/login">بازگشت به صفحهٔ ورود</RouterLink>
+      <RouterLink class="link" data-testid="forbidden-back" to="/login">بازگشت به صفحهٔ ورود</RouterLink>
     </section>
   </main>
 </template>

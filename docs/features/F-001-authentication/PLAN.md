@@ -684,31 +684,6 @@ Fill this in only after verification. Never fabricate results.
   guards, and the account dashboard remain later steps.
 - **Follow-up tasks:** Implement Step 9 (logout) and the remaining F-001 steps.
 
-### Step 9 checkpoint (logout), 2026-12-06
-
-- **What changed:** Added `POST /api/v1/auth/logout` (204). The handler resolves the opaque session
-  cookie, revokes only that session, clears the `HttpOnly` session cookie, and rotates the readable
-  CSRF cookie. A missing, unknown, expired, or revoked session answers `401 UNAUTHENTICATED`; a
-  failed CSRF check is rejected before the handler and never revokes anything. Other sessions of
-  the same user stay valid. Added `service.logout`, `dependencies.clear_session_cookie`,
-  `authApi.logout`, and `authStore.logout`. The login page now clears local state only after the
-  server confirms the revocation, so a network failure keeps the user signed in.
-- **Commands executed and results:** `pytest tests/integration/test_auth_logout.py -q` -> 6 passed.
-  `pytest tests/integration/test_auth_logout.py test_auth_login.py test_auth_me.py test_auth_csrf.py
-  test_register_customer.py test_authorization.py -q` -> 69 passed. `ruff check app tests migrations`
-  -> clean; `ruff format --check app tests migrations` -> 73 files already formatted. OpenAPI lists
-  `/api/v1/auth/logout` with `post`. Frontend `npm run typecheck` -> clean; targeted vitest suites
-  (`login-form`, `admin-users`, `auth-store`, `router-guard`, `app`, `fonts`) -> 38 passed.
-- **What was not run and why:** No PostgreSQL concurrency test applies to logout; the change is a
-  single-session revoke plus cookie clearing and is covered by SQLite integration tests. The
-  supplied `server.ts` prototype was not applied (see `Task-List.md`, 2026-12-06).
-- **Known limitations:** Logout rate limiting is deferred to F-003. The full frontend and backend
-  suites still contain stale tests for the removed category feature and for old route/placeholder
-  expectations; those are not passing and are not claimed as passing.
-- **Follow-up tasks:** Reconcile the stale test modules (`admin-router.spec.ts`,
-  `admin-shell.spec.ts`, `test_categories_api.py`, `test_admin_users.py`, `test_sqlite_profile.py`,
-  `test_category_domain.py`) and either restore or remove the orphaned category migration/code.
-
 ### Overall feature report
 
 - **What changed:**

@@ -1,0 +1,5 @@
+{
+  "name": "BeautyBook",
+  "description": "Online marketplace for beauty salons and hair salons — authentication, customer registration, and administrator dashboard.",
+  "requestFramePermissions": []
+}

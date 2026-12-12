@@ -1,15 +1,23 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue'
-import { RouterLink, useRoute } from 'vue-router'
+import { computed, ref, watch } from 'vue'
+import { getActivePinia } from 'pinia'
+import { RouterLink, useRoute, useRouter } from 'vue-router'
 
-defineProps<{
+import { useAuthStore } from '@/stores/auth'
+
+const props = defineProps<{
   eyebrow?: string
   title: string
   subtitle?: string
 }>()
 
 const route = useRoute()
+const router = useRouter()
+const auth = getActivePinia() ? useAuthStore() : null
 const sidebarOpen = ref(false)
+const signingOut = ref(false)
+
+const currentUser = computed(() => auth?.user ?? null)
 
 watch(
   () => route.fullPath,
@@ -37,6 +45,17 @@ const ICONS: Record<string, string> = {
 
 function isActive(path: string): boolean {
   return path === '/admin' ? route.path === '/admin' : route.path.startsWith(path)
+}
+
+async function handleLogout(): Promise<void> {
+  if (!auth || signingOut.value) return
+  signingOut.value = true
+  try {
+    await auth.logout()
+    await router.push({ name: 'login' })
+  } finally {
+    signingOut.value = false
+  }
 }
 </script>
 
@@ -107,6 +126,37 @@ function isActive(path: string): boolean {
           </svg>
         </button>
         <span class="mobile-brand">BeautyBook</span>
+        <button
+          v-if="currentUser"
+          class="logout-inline logout-inline--compact"
+          type="button"
+          :disabled="signingOut"
+          @click="handleLogout"
+        >
+          {{ signingOut ? 'خروج…' : 'خروج' }}
+        </button>
+      </header>
+
+      <header class="topbar" aria-label="نوار بالای مدیریت">
+        <nav class="breadcrumb" aria-label="مسیر صفحه">
+          <RouterLink to="/admin">پنل مدیریت</RouterLink>
+          <span class="sep" aria-hidden="true">/</span>
+          <span aria-current="page">{{ props.title }}</span>
+        </nav>
+
+        <div v-if="currentUser" class="topbar-user">
+          <RouterLink class="user-link" to="/admin/profile">
+            <span class="user-name">{{ currentUser.full_name }}</span>
+          </RouterLink>
+          <button
+            class="logout-inline"
+            type="button"
+            :disabled="signingOut"
+            @click="handleLogout"
+          >
+            {{ signingOut ? 'در حال خروج…' : 'خروج از حساب' }}
+          </button>
+        </div>
       </header>
 
       <main class="content">
@@ -284,6 +334,90 @@ function isActive(path: string): boolean {
   min-width: 0;
 }
 
+.topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  padding: var(--space-3) clamp(1.25rem, 3vw, 2.5rem);
+  background: rgb(255 255 255 / 72%);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.breadcrumb {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
+}
+
+.breadcrumb a {
+  color: var(--color-text-muted);
+  text-decoration: none;
+  font-weight: 600;
+}
+
+.breadcrumb a:hover {
+  color: var(--color-primary-strong);
+}
+
+.breadcrumb .sep {
+  opacity: 0.55;
+}
+
+.breadcrumb [aria-current='page'] {
+  color: var(--color-text);
+  font-weight: 700;
+}
+
+.topbar-user {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.user-link {
+  color: var(--color-text);
+  font-size: var(--text-sm);
+  font-weight: 700;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.user-link:hover {
+  color: var(--color-primary-strong);
+}
+
+.logout-inline {
+  padding: 0.4rem 0.85rem;
+  color: var(--color-primary-strong);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  font-size: var(--text-xs);
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    border-color 140ms ease,
+    background 140ms ease;
+}
+
+.logout-inline:hover:not(:disabled) {
+  border-color: var(--color-primary);
+  background: var(--color-primary-soft);
+}
+
+.logout-inline:disabled {
+  opacity: 0.65;
+  cursor: wait;
+}
+
+.logout-inline--compact {
+  margin-inline-start: auto;
+}
+
 .mobile-bar {
   display: none;
   position: sticky;
@@ -291,7 +425,7 @@ function isActive(path: string): boolean {
   z-index: 20;
   align-items: center;
   gap: var(--space-3);
-  padding: var(--space-3) var(--space-4);
+  padding: 0.65rem var(--space-4);
   background: rgb(255 255 255 / 92%);
   border-bottom: 1px solid var(--color-border);
   backdrop-filter: blur(10px);
@@ -299,8 +433,8 @@ function isActive(path: string): boolean {
 
 .menu-button {
   display: grid;
-  width: 2.4rem;
-  height: 2.4rem;
+  width: 2.3rem;
+  height: 2.3rem;
   place-items: center;
   color: var(--color-primary-strong);
   background: var(--color-primary-soft);
@@ -364,6 +498,10 @@ function isActive(path: string): boolean {
 @media (max-width: 1023px) {
   .admin-shell {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .topbar {
+    display: none;
   }
 
   .mobile-bar {

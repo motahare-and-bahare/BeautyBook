@@ -17,7 +17,7 @@ const displayName = computed(() => auth.user?.full_name ?? 'مدیر')
       <RouterLink class="admin-brand" to="/">BeautyBook</RouterLink>
       <p class="admin-brand-note">پنل مدیریت</p>
 
-      <AdminSidebar :roles="auth.roles" />
+      <AdminSidebar :roles="auth.user?.roles ?? []" />
     </aside>
 
     <div class="admin-main">
@@ -26,7 +26,7 @@ const displayName = computed(() => auth.user?.full_name ?? 'مدیر')
           <p class="admin-kicker">حساب مدیر</p>
           <p class="admin-user">
             {{ displayName }}
-            <span class="admin-roles">{{ roleLabels(auth.roles) }}</span>
+            <span class="admin-roles">{{ roleLabels(auth.user?.roles ?? []) }}</span>
           </p>
         </div>
       </header>

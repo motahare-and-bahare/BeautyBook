@@ -1,1 +1,0 @@
-"""BeautyBook backend application package."""

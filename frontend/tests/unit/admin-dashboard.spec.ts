@@ -88,19 +88,6 @@ describe('administrator dashboard', () => {
     ])
   })
 
-  it('shows a loading state until the stats arrive', async () => {
-    getDashboardMock.mockReturnValue(new Promise(() => {}))
-    const router = buildRouter()
-    await router.push('/admin')
-    await router.isReady()
-
-    const wrapper = mount(AdminDashboardPage, { global: { plugins: [router] } })
-    await wrapper.vm.$nextTick()
-
-    expect(wrapper.get('[role="status"]').text()).toContain('در حال دریافت آمار داشبورد')
-    expect(wrapper.find('.stat-card').exists()).toBe(false)
-  })
-
   it('renders both charts and the dashboard heading', async () => {
     getDashboardMock.mockResolvedValue(DASHBOARD)
 

@@ -19,17 +19,12 @@ const users = ref<AdminUser[]>([])
 const nextCursor = ref<string | null>(null)
 const loading = ref(false)
 const loadingMore = ref(false)
-const exporting = ref(false)
-const exportError = ref('')
 const failed = ref(false)
 const errorText = ref('')
 const loaded = ref(false)
 const searchQuery = ref('')
 const activeFilter = ref<FilterKey>('all')
 const selectedUser = ref<AdminUser | null>(null)
-
-/** The server caps a page at 100, so the export walks the cursor with that page size. */
-const EXPORT_PAGE_SIZE = 100
 
 const toasts = ref<ToastMessage[]>([])
 let nextToastId = 1
@@ -181,74 +176,6 @@ async function load(notifySuccess = false): Promise<void> {
   }
 }
 
-function csvCell(value: string): string {
-  return `"${value.replaceAll('"', '""')}"`
-}
-
-/** Fetch every page, so the file is not limited to the rows already on screen. */
-async function collectAllUsers(): Promise<AdminUser[]> {
-  const collected: AdminUser[] = []
-  let cursor: string | null = null
-  do {
-    const page: Awaited<ReturnType<typeof adminApi.listUsers>> = await adminApi.listUsers({
-      limit: EXPORT_PAGE_SIZE,
-      cursor,
-    })
-    collected.push(...page.items)
-    cursor = page.next_cursor
-  } while (cursor)
-  return collected
-}
-
-function downloadCsv(rows: AdminUser[]): void {
-  const header = ['نام', 'ایمیل', 'شماره تماس', 'نقش‌ها', 'وضعیت', 'تاریخ عضویت']
-  const lines = [header.map(csvCell).join(',')]
-  for (const user of rows) {
-    lines.push(
-      [
-        user.full_name,
-        user.email,
-        user.phone ?? '',
-        roleLabels(user.roles),
-        statusLabel(user.status),
-        user.created_at,
-      ]
-        .map(csvCell)
-        .join(','),
-    )
-  }
-
-  // The UTF-8 BOM keeps Persian headers readable when Excel opens the file.
-  const blob = new Blob([`\uFEFF${lines.join('\r\n')}\r\n`], {
-    type: 'text/csv;charset=utf-8',
-  })
-  const url = URL.createObjectURL(blob)
-  const link = document.createElement('a')
-  link.href = url
-  link.download = `beautybook-users-${new Date().toISOString().slice(0, 10)}.csv`
-  document.body.append(link)
-  link.click()
-  link.remove()
-  URL.revokeObjectURL(url)
-}
-
-async function exportCsv(): Promise<void> {
-  if (exporting.value) {
-    return
-  }
-  exporting.value = true
-  exportError.value = ''
-  try {
-    downloadCsv(await collectAllUsers())
-    pushToast('success', 'خروجی CSV آماده شد.')
-  } catch (error) {
-    exportError.value = errorMessage(error)
-    pushToast('error', exportError.value)
-  } finally {
-    exporting.value = false
-  }
-}
-
 async function loadMore(): Promise<void> {
   if (!nextCursor.value || loadingMore.value) {
     return
@@ -345,19 +272,17 @@ onBeforeUnmount(() => {
             <button class="refresh-btn" type="button" :disabled="loading" @click="load(true)">
               به‌روزرسانی
             </button>
-            <button class="export" type="button" :disabled="exporting" @click="exportCsv">
-              {{ exporting ? 'در حال آماده‌سازی…' : 'خروجی CSV' }}
-            </button>
           </div>
         </div>
 
-        <p v-if="exportError" class="export-error" role="alert">{{ exportError }}</p>
-
-        <p class="count">
+        <p class="count tabular">
           <template v-if="hasActiveFilters">
-            {{ filteredUsers.length }} از {{ users.length }} کاربر نمایش داده شد.
+            {{ numberFormatter.format(filteredUsers.length) }} از
+            {{ numberFormatter.format(users.length) }} کاربر نمایش داده شد.
           </template>
-          <template v-else>{{ users.length }} کاربر نمایش داده شد.</template>
+          <template v-else>
+            {{ numberFormatter.format(users.length) }} کاربر نمایش داده شد.
+          </template>
         </p>
 
         <div v-if="filteredUsers.length === 0" class="empty-filter">
@@ -375,7 +300,6 @@ onBeforeUnmount(() => {
                 <tr>
                   <th scope="col">نام</th>
                   <th scope="col">ایمیل</th>
-                  <th scope="col">شماره تماس</th>
                   <th scope="col">نقش‌ها</th>
                   <th scope="col">وضعیت</th>
                   <th scope="col">تاریخ عضویت</th>
@@ -403,10 +327,6 @@ onBeforeUnmount(() => {
                   <td data-label="ایمیل">
                     <span dir="ltr" class="email">{{ user.email }}</span>
                   </td>
-                  <td data-label="شماره تماس">
-                    <span v-if="user.phone" dir="ltr" class="phone">{{ user.phone }}</span>
-                    <span v-else class="muted-text">—</span>
-                  </td>
                   <td data-label="نقش‌ها">{{ roleLabels(user.roles) }}</td>
                   <td data-label="وضعیت">
                     <span class="status-label" :class="statusToneClass(user.status)">
@@ -433,7 +353,12 @@ onBeforeUnmount(() => {
 
     <Transition name="drawer-fade">
       <div v-if="selectedUser" class="drawer-backdrop" @click.self="closeDrawer">
-        <aside class="drawer" role="dialog" aria-modal="true" aria-labelledby="drawer-user-name">
+        <aside
+          class="drawer"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="drawer-user-name"
+        >
           <header class="drawer-head">
             <div class="drawer-identity">
               <span class="drawer-avatar" aria-hidden="true">
@@ -613,7 +538,7 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  flex: 1 1 20rem;
+  flex: 1 1 17rem;
   justify-content: flex-end;
 }
 
@@ -638,8 +563,7 @@ onBeforeUnmount(() => {
 }
 
 .refresh-btn,
-.clear-btn,
-.export {
+.clear-btn {
   padding: 0.48rem 0.9rem;
   color: var(--color-primary-strong);
   background: var(--color-surface);
@@ -655,25 +579,9 @@ onBeforeUnmount(() => {
 }
 
 .refresh-btn:hover:not(:disabled),
-.clear-btn:hover,
-.export:hover:not(:disabled) {
+.clear-btn:hover {
   border-color: var(--color-primary);
   background: var(--color-primary-soft);
-}
-
-.export:disabled {
-  cursor: wait;
-  opacity: 0.7;
-}
-
-.export-error {
-  margin: 0 0 var(--space-3);
-  padding: var(--space-3);
-  color: #7f1d1d;
-  background: #fff1f0;
-  border: 1px solid #f3c4c0;
-  border-radius: var(--radius-md);
-  font-size: var(--text-sm);
 }
 
 .alert {
@@ -823,8 +731,7 @@ tbody tr:last-child td {
   color: var(--color-text);
 }
 
-.email,
-.phone {
+.email {
   display: inline-block;
   font-family: ui-monospace, 'Cascadia Code', monospace;
   font-size: 0.82rem;
@@ -1194,7 +1101,6 @@ tbody tr:last-child td {
   0% {
     background-position: 200% 0;
   }
-
   100% {
     background-position: -200% 0;
   }
@@ -1247,8 +1153,7 @@ tbody tr:last-child td {
     font-size: var(--text-xs);
   }
 
-  .email,
-  .phone {
+  .email {
     white-space: normal;
     overflow-wrap: anywhere;
   }

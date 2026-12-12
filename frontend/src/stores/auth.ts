@@ -10,17 +10,18 @@ import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
 
 import { authApi, type AuthUser } from '@/services/api/auth'
+import { clearCsrfToken } from '@/services/api/client'
 
 export const useAuthStore = defineStore('auth', () => {
   const user = ref<AuthUser | null>(null)
   const loaded = ref(false)
+
   const isAuthenticated = computed(() => user.value !== null)
-  /** Convenience view for layouts that only need the role list. */
-  const roles = computed<string[]>(() => user.value?.roles ?? [])
+  const roles = computed(() => user.value?.roles ?? [])
 
   let pending: Promise<void> | null = null
 
-  async function fetchUser(): Promise<void> {
+  async function fetchCurrentUser(): Promise<void> {
     try {
       user.value = await authApi.me()
     } catch {
@@ -29,31 +30,28 @@ export const useAuthStore = defineStore('auth', () => {
     }
   }
 
-  /**
-   * Resolve the current user once per page load.
-   *
-   * Concurrent callers share one request, and a completed load (successful or anonymous) is not
-   * repeated. Call `reload()` when the answer may have changed.
-   */
-  async function load(): Promise<void> {
+  /** Load the current user once per page load, even if several callers ask at once. */
+  async function ensureLoaded(): Promise<void> {
     if (loaded.value) {
       return
     }
-    pending ??= fetchUser().finally(() => {
+    pending ??= fetchCurrentUser().finally(() => {
       loaded.value = true
       pending = null
     })
     return pending
   }
 
-  /** Forget the cached answer and ask the server again, for example after a sign-in. */
-  async function reload(): Promise<void> {
-    loaded.value = false
-    return load()
+  /** Alias preserved for callers and tests expecting idempotent load(). */
+  async function load(): Promise<void> {
+    return ensureLoaded()
   }
 
-  async function ensureLoaded(): Promise<void> {
-    return load()
+  /** Explicitly re-fetch the current user from `/auth/me`. */
+  async function reload(): Promise<void> {
+    loaded.value = false
+    pending = null
+    return ensureLoaded()
   }
 
   function hasRole(role: string): boolean {
@@ -65,16 +63,15 @@ export const useAuthStore = defineStore('auth', () => {
     loaded.value = true
   }
 
-  /**
-   * Revoke the session on the server, then clear local state.
-   *
-   * If the request fails the error is re-thrown and the user stays signed in, so a transient
-   * network problem never pretends the session is gone.
-   */
   async function logout(): Promise<void> {
-    await authApi.logout()
-    user.value = null
-    loaded.value = true
+    try {
+      await authApi.logout()
+    } finally {
+      clearCsrfToken()
+      user.value = null
+      loaded.value = false
+      pending = null
+    }
   }
 
   return {

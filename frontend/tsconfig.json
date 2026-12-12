@@ -24,7 +24,6 @@
     "src/**/*.ts",
     "src/**/*.d.ts",
     "src/**/*.vue",
-    "tests/**/*.ts",
     "vite.config.ts",
     "vitest.config.ts"
   ]

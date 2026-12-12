@@ -23,7 +23,6 @@ const errors = reactive<Record<FieldName, string>>({
 
 const route = useRoute()
 const router = useRouter()
-// Tests mount the page without a Pinia instance; the page still works without shared state.
 const auth = getActivePinia() ? useAuthStore() : null
 
 const formElement = ref<HTMLFormElement | null>(null)
@@ -158,27 +157,17 @@ async function submit(): Promise<void> {
 }
 
 async function signOut(): Promise<void> {
-  if (signingOut.value) {
-    return
-  }
+  if (signingOut.value) return
   signingOut.value = true
-  formError.value = ''
   try {
     if (auth) {
       await auth.logout()
     } else if (typeof authApi.logout === 'function') {
       await authApi.logout()
     }
-    // Only clear local state after the server confirms the revocation. On a network failure the
-    // user stays signed in and can try again.
+  } finally {
     user.value = null
     form.password = ''
-  } catch (error) {
-    formError.value =
-      error instanceof ApiError && error.code === 'NETWORK_ERROR'
-        ? 'ارتباط با سرور برقرار نشد. اتصال خود را بررسی کنید و دوباره تلاش کنید.'
-        : 'خروج از حساب ناموفق بود. لطفاً دوباره تلاش کنید.'
-  } finally {
     signingOut.value = false
   }
 }
@@ -257,10 +246,13 @@ onMounted(async () => {
             </div>
           </dl>
 
-          <p v-if="formError" class="form-alert" role="alert">{{ formError }}</p>
-
           <p class="success-note">داشبورد حساب در مرحلهٔ بعدی فرانت‌اند اضافه می‌شود.</p>
-          <button class="logout-btn" type="button" :disabled="signingOut" @click="signOut">
+          <button
+            class="logout-btn"
+            type="button"
+            :disabled="signingOut"
+            @click="signOut"
+          >
             {{ signingOut ? 'در حال خروج…' : 'خروج از حساب' }}
           </button>
         </section>
@@ -322,9 +314,7 @@ onMounted(async () => {
                   @click="showPassword = !showPassword"
                 >
                   <svg v-if="showPassword" viewBox="0 0 24 24" aria-hidden="true">
-                    <path
-                      d="M17.94 17.94A10.94 10.94 0 0 1 12 20c-7 0-11-8-11-8a21.8 21.8 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a21.8 21.8 0 0 1-2.16 3.19M1 1l22 22M14.12 14.12a3 3 0 1 1-4.24-4.24"
-                    />
+                    <path d="M17.94 17.94A10.94 10.94 0 0 1 12 20c-7 0-11-8-11-8a21.8 21.8 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a21.8 21.8 0 0 1-2.16 3.19M1 1l22 22M14.12 14.12a3 3 0 1 1-4.24-4.24" />
                   </svg>
                   <svg v-else viewBox="0 0 24 24" aria-hidden="true">
                     <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
@@ -671,11 +661,6 @@ onMounted(async () => {
   -webkit-backdrop-filter: blur(8px);
 }
 
-.success .form-alert {
-  margin-top: 0;
-  text-align: start;
-}
-
 .alert-icon {
   display: grid;
   flex: 0 0 auto;
@@ -718,13 +703,7 @@ onMounted(async () => {
   margin-top: 0.3rem;
   padding: 0.9rem 1.25rem;
   color: #1b1206;
-  background: linear-gradient(
-    135deg,
-    var(--gold-bright) 0%,
-    #e6c96f 34%,
-    #c9a233 66%,
-    var(--gold-deep) 100%
-  );
+  background: linear-gradient(135deg, var(--gold-bright) 0%, #e6c96f 34%, #c9a233 66%, var(--gold-deep) 100%);
   border: 1px solid rgb(255 240 190 / 55%);
   border-radius: 0.9rem;
   box-shadow:
