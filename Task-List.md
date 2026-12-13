@@ -1,7 +1,7 @@
 # Task List
 
 **Project:** BeautyBook - Online Salon Marketplace
-**Last updated:** 2026-12-03
+**Last updated:** 2026-12-12
 
 This file is the single delivery queue for the project. Every feature must be registered here
 before implementation. A task is not Ready until its `SPEC.md` and `PLAN.md` exist and have been
@@ -70,8 +70,8 @@ For every new feature:
 | F-007 | Working hours, availability, and time off | availability | P0 | Proposed | F-004, F-005 | `docs/features/F-007-availability/SPEC.md` | `docs/features/F-007-availability/PLAN.md` |
 | F-008 | Public discovery: search, filters, salon comparison, service comparison | salons | P1 | Proposed | F-004, F-005 | `docs/features/F-008-discovery/SPEC.md` | `docs/features/F-008-discovery/PLAN.md` |
 | F-009 | Appointment booking: state machine, conflict prevention, idempotency | bookings | P0 | Proposed | F-002, F-005, F-007 | `docs/features/F-009-booking/SPEC.md` | `docs/features/F-009-booking/PLAN.md` |
-| F-010 | Customer dashboard: upcoming/past bookings, details, cancel, reschedule | bookings | P1 | Proposed | F-009 | `docs/features/F-010-customer-bookings/SPEC.md` | `docs/features/F-010-customer-bookings/PLAN.md` |
-| F-011 | Salon owner dashboard: appointment list/calendar and booking management | bookings | P1 | Proposed | F-009 | `docs/features/F-011-owner-bookings/SPEC.md` | `docs/features/F-011-owner-bookings/PLAN.md` |
+| F-010 | Customer dashboard: upcoming/past bookings, details, cancel, reschedule | bookings | P1 | In Review | F-009 | `docs/features/F-010-customer-bookings/SPEC.md` | `docs/features/F-010-customer-bookings/PLAN.md` |
+| F-011 | Salon owner dashboard: appointment list/calendar and booking management | bookings | P1 | In Review | F-009 | `docs/features/F-011-owner-bookings/SPEC.md` | `docs/features/F-011-owner-bookings/PLAN.md` |
 | F-012 | Cancellation and rescheduling policies with audit history | bookings | P1 | Proposed | F-009, F-010, F-011 | `docs/features/F-012-cancellation-policies/SPEC.md` | `docs/features/F-012-cancellation-policies/PLAN.md` |
 | F-013 | Email notifications and reminders using an outbox | notifications | P1 | Proposed | F-009 | `docs/features/F-013-notifications/SPEC.md` | `docs/features/F-013-notifications/PLAN.md` |
 | F-014 | Administration: users, salon moderation, settings, audit log, support actions | administration | P1 | Proposed | F-002, F-003, F-004 | `docs/features/F-014-administration/SPEC.md` | `docs/features/F-014-administration/PLAN.md` |
@@ -218,3 +218,4 @@ owner may exist.
 | 2026-11-23 | Documentation only: created root `SRS.md` as a consolidated requirements document with an explicit per-user capability catalogue (public visitor, customer, salon owner, administrator), the localization requirements implemented in F-019, and a senior engineering review (`SR-01`…`SR-25`) with severity, evidence, and a proposed remediation plan. `docs/SRS.md` v1.0 stays the approved baseline. `SR-01` records that the two SRS files duplicate the source of truth and must be consolidated before either is changed again. No application code changed; no tests were needed. |
 | 2026-12-03 | Documentation: created `docs/USER_JOURNEY.md` (F-020) covering the customer path from first visit to a confirmed booking, plus owner/administrator gates, failure paths, QA scenarios, and an honest current-status matrix. The working tree does not contain an admin dashboard or browser end-to-end tests. No application code changed. |
 | 2026-12-03 | Infrastructure preparation: added root `vercel.json` (Vercel Services: Vite frontend + FastAPI backend on one origin), `.vercelignore`, `docs/DEPLOYMENT.md`, and ADR-0011 (`Proposed`). Managed PostgreSQL, environment variables, migrations, and verification are documented. Nothing was deployed or verified on Vercel. No application code changed. |
+| 2026-12-12 | Customer & Salon Owner dashboards (`F-010`, `F-011` -> `In Review`): added `SPEC.md`/`PLAN.md` for `F-010` and `F-011`; implemented Persian RTL Customer Dashboard (`/bookings`, `/account/profile`), Salon Owner Dashboard (`/owner/bookings`, `/owner/salon`, `/owner/services`, `/owner/availability`), role-based login redirects, and supporting `/api/v1/*` endpoints in `server.ts` (public discovery/availability, customer bookings with `Idempotency-Key` & overlap checks, owner salon/services/availability/booking status management). PostgreSQL exclusion-constraint concurrency remains required before production `Done`. |

@@ -59,8 +59,15 @@ BeautyBook به جای فرم ثبت‌نام واحد با انتخابگر ن�
 | مسیر UI | نام Route | وضعیت فعلی | بازدیدکننده مهمان | مشتری (`customer`) | سالن‌دار (`salon_owner`) | مدیر (`admin`) |
 |---|---|---|---|---|---|---|
 | `/` | - | فعال | ریدایرکت به `/login` | ریدایرکت به `/login` | ریدایرکت به `/login` | ریدایرکت به `/login` |
-| `/login` | `login` | فعال | فرم ورود | کارت خوش‌آمدگویی + خروج (یا `redirect`) | کارت خوش‌آمدگویی + خروج (یا `redirect`) | هدایت خودکار به `/admin` |
-| `/register` | `register` | فعال | فرم ثبت‌نام مشتری | مجاز | مجاز | مجاز |
+| `/login` | `login` | فعال | فرم ورود | هدایت خودکار به `/bookings` | هدایت خودکار به `/owner/bookings` | هدایت خودکار به `/admin` |
+| `/register` | `register` | فعال | فرم ثبت‌نام مشتری | مجاز + لینک به `/bookings` | مجاز | مجاز |
+| `/bookings` | `customer-bookings` | فعال | `/login?redirect=/bookings` | مجاز (نوبت‌های خود + رزرو) | مجاز (نوبت‌های شخصی) | مجاز (نوبت‌های شخصی) |
+| `/account/profile` | `account-profile` | فعال | `/login?redirect=/account/profile` | مجاز (ویرایش پروفایل خود) | مجاز (ویرایش پروفایل خود) | مجاز (ویرایش پروفایل خود) |
+| `/owner` | - | فعال | `/login?redirect=/owner` | `/forbidden` | ریدایرکت به `/owner/bookings` | `/forbidden` (مگر داشتن نقش `salon_owner`) |
+| `/owner/bookings` | `owner-bookings` | فعال | `/login?redirect=/owner/bookings` | `/forbidden` | مجاز (فقط نوبت‌های سالن خود) | `/forbidden` (مگر داشتن نقش `salon_owner`) |
+| `/owner/salon` | `owner-salon` | فعال | `/login?redirect=/owner/salon` | `/forbidden` | مجاز (پروفایل سالن خود) | `/forbidden` (مگر داشتن نقش `salon_owner`) |
+| `/owner/services` | `owner-services` | فعال | `/login?redirect=/owner/services` | `/forbidden` | مجاز (خدمات سالن خود) | `/forbidden` (مگر داشتن نقش `salon_owner`) |
+| `/owner/availability` | `owner-availability` | فعال | `/login?redirect=/owner/availability` | `/forbidden` | مجاز (ساعات کاری و مرخصی) | `/forbidden` (مگر داشتن نقش `salon_owner`) |
 | `/forbidden` | `forbidden` | فعال | صفحه خطای `۴۰۳` | صفحه خطای `۴۰۳` | صفحه خطای `۴۰۳` | صفحه خطای `۴۰۳` |
 | `/admin` | `admin-dashboard` | فعال | `/login?redirect=/admin` | `/forbidden` | `/forbidden` | مجاز (داشبورد آمار) |
 | `/admin/users` | `admin-users` | فعال | `/login?redirect=/admin/users` | `/forbidden` | `/forbidden` | مجاز (فهرست + Drawer) |
@@ -69,8 +76,6 @@ BeautyBook به جای فرم ثبت‌نام واحد با انتخابگر ن�
 | `/admin/profile` | `admin-profile` | فعال | `/login?redirect=/admin/profile` | `/forbidden` | `/forbidden` | مجاز (پروفایل مدیر) |
 | `/:pathMatch(.*)*` | `not-found` | فعال | صفحه `۴۰۴` | صفحه `۴۰۴` | صفحه `۴۰۴` | صفحه `۴۰۴` |
 | `/salons`, `/salons/:slug` | - | هدف (`F-004`, `F-008`) | مجاز (سالن منتشرشده) | مجاز | مجاز | مجاز |
-| `/bookings` | - | هدف (`F-010`) | هدایت به `/login` | مجاز (فقط نوبت‌های خود) | مجاز (نوبت‌های شخصی) | مجاز (نوبت‌های شخصی) |
-| `/owner/*` | - | هدف (`F-004`..`F-011`) | هدایت به `/login` | `/forbidden` | مجاز (فقط سالن خود) | `/forbidden` (مگر داشتن نقش `salon_owner`) |
 
 ---
 
@@ -87,21 +92,31 @@ BeautyBook به جای فرم ثبت‌نام واحد با انتخابگر ن�
 | `POST` | `/api/v1/auth/login` | **بله** | `200` | `200` | `200` | `200` | Rate Limit (`429`)، بررسی `scrypt` + `dummyHash`، چرخش سشن |
 | `POST` | `/api/v1/auth/logout` | **بله** | `204` | `204` | `204` | `204` | باطل‌سازی سشن در سرور، پاک‌سازی کوکی و چرخش CSRF |
 | `GET` | `/api/v1/auth/me` | خیر | `401` | `200` | `200` | `200` | بازگرداندن پروفایل امن بدون `password_hash` |
+| `PATCH` | `/api/v1/account/profile` | **بله** | `401` | `200` | `200` | `200` | ویرایش فقط نام، تلفن و تایم‌زون معتبر IANA برای خود کاربر |
+| `GET` | `/api/v1/salons` | خیر | `200` | `200` | `200` | `200` | بازگرداندن سالن‌های `published` و خدمات `is_active = true` |
+| `GET` | `/api/v1/salons/:slug/availability` | خیر | `200` | `200` | `200` | `200` | محاسبه اسلات آزاد در تایم‌زون سالن با لحاظ بافر و مرخصی |
+| `GET` | `/api/v1/bookings` | خیر | `401` | فقط خود | فقط خود | فقط خود | فیلتر `scope` و ایزولاسیون `customer_user_id === currentUser.id` |
+| `POST` | `/api/v1/bookings` | **بله** | `401` | `201/200` | `201/200` | `201/200` | الزام `Idempotency-Key`، اسنپ‌شات قیمت/زمان و رد هم‌پوشانی (`409`) |
+| `POST` | `/api/v1/bookings/:id/cancel` | **بله** | `401` | فقط خود | فقط خود | فقط خود | ایزولاسیون مالک (`403`)، تغییر وضعیت به `cancelled_by_customer` + Audit Event |
+| `POST` | `/api/v1/bookings/:id/reschedule` | **بله** | `401` | فقط خود | فقط خود | فقط خود | ایزولاسیون مالک (`403`)، بازمحاسبه بافر و جلوگیری از تداخل (`409`) |
+| `GET` | `/api/v1/owner/dashboard` | خیر | `401` | `403` | فقط سالن خود | `403*` | `requireOwnerMiddleware` + `resolveOwnerSalon` از روی `currentUser.id` |
+| `GET` | `/api/v1/owner/bookings` | خیر | `401` | `403` | فقط سالن خود | `403*` | فیلتر `scope`/`q`، ایزولاسیون `salon_id === ownerSalon.id` |
+| `POST` | `/api/v1/owner/bookings/:id/status` | **بله** | `401` | `403` | فقط سالن خود | `403*` | انتقال مجاز از `confirmed` به `completed`/`no_show`/`cancelled_by_owner` |
+| `GET`/`PUT` | `/api/v1/owner/salon` | `PUT` **بله** | `401` | `403` | فقط سالن خود | `403*` | ویرایش پروفایل سالن، تایم‌زون و وضعیت انتشار (`published`/`draft`) |
+| `GET`/`POST`/`PATCH` | `/api/v1/owner/services*` | `POST`/`PATCH` **بله** | `401` | `403` | فقط سالن خود | `403*` | مبلغ صحیح (`price_minor >= 0`)، مدت مثبت، ایزولاسیون مالکیت سالن |
+| `GET`/`PUT`/`POST`/`DELETE` | `/api/v1/owner/availability`, `/working-hours`, `/time-off*` | تغییردهنده **بله** | `401` | `403` | فقط سالن خود | `403*` | برنامه ۷ روزه و مرخصی‌ها در تایم‌زون سالن با ایزولاسیون کامل |
 | `GET` | `/api/v1/admin/users` | خیر | `401` | `403` | `403` | `200` | `requireAdminMiddleware`: بررسی سشن + وجود نقش `admin` |
-| `GET` | `/api/v1/admin/dashboard` | خیر | `401` | `403` | `403` | `200` | `requireAdminMiddleware`: آمار داشبورد و ۶ ماه اخیر |
+| `GET` | `/api/v1/admin/dashboard` | خیر | `401` | `403` | `403` | `200` | `requireAdminMiddleware`: آمار کاربران، خدمات فعال و ۶ ماه اخیر |
 
-### ۴.۲ اندپوینت‌های هدف فازهای آتی (`F-002` تا `F-024` — ایزولاسیون مالکیت)
+> \* مدیرانی که هم‌زمان نقش `salon_owner` ندارند در مسیرهای `/api/v1/owner/*` پاسخ `403 FORBIDDEN` دریافت می‌کنند (`ADR-0009`).
+
+### ۴.۲ اندپوینت‌های هدف فازهای آتی (`F-002` تا `F-024`)
 
 | عملیات / حوزه | اندپوینت نمونه | CSRF | مهمان | مشتری | سالن‌دار | مدیر | قاعده مالکیت و ممیزی (`ADR-0009`) |
 |---|---|---|---|---|---|---|---|
 | دسته‌بندی عمومی | `GET /api/v1/categories` | خیر | `200` | `200` | `200` | `200` | فقط رکوردهای `is_active = true` |
 | مدیریت دسته‌بندی | `POST/PATCH/DELETE /api/v1/admin/categories*` | **بله** | `401` | `403` | `403` | `201/200/204` | فقط `admin` |
 | ثبت درخواست سالن‌دار | `POST /api/v1/auth/register/owner` | **بله** | `202` | `409` | `409` | `409` | ایجاد حساب `pending_approval` بدون صدور سشن |
-| کشف عمومی سالن‌ها | `GET /api/v1/salons`, `/salons/{slug}/availability` | خیر | `200` | `200` | `200` | `200` | فقط سالن‌های `published` و غیرتعلیق؛ پیش‌نویس پنهان |
-| رزرو نوبت | `POST /api/v1/bookings` | **بله** | `401` | `201` | `201` | `201` | الزام `Idempotency-Key`؛ محاسبه قیمت و زمان در سرور |
-| مدیریت رزرو خود | `GET/POST /api/v1/bookings/{id}/*` | **بله** (تغییر) | `401` | فقط خود | فقط خود | `403/404` | ایزولاسیون: `booking.customer_user_id === currentUser.id` |
-| مدیریت سالن خود | `GET/PUT/POST /api/v1/owner/salon*`, `services`, `working-hours`, `photos` | **بله** (تغییر) | `401` | `403` | فقط مالک | `403` | سالن فقط از `currentUser.id` استخراج می‌شود (`BR-001`) |
-| مدیریت نوبت‌های سالن | `GET/POST /api/v1/owner/bookings*` | **بله** (تغییر) | `401` | `403` | فقط سالن خود | `403` | بررسی `booking.salon_id === ownerSalon.id` |
 | تأیید/رد درخواست سالن | `POST /api/v1/admin/owner-applications/{id}/approve\|reject` | **بله** | `401` | `403` | `403` | `200` | ثبت اجباری `AuditLog` + دلیل رد؛ تراکنش اتمی |
 | اعطا/تغییر نقش و وضعیت | `POST /api/v1/admin/users/{id}/roles` و تغییر وضعیت | **بله** | `401` | `403` | `403` | `200` | ثبت `AuditLog` + حفاظت از آخرین مدیر |
 | تنظیمات و لاگ ممیزی | `GET/PUT /api/v1/admin/settings` و `GET /admin/audit-logs` | **بله** (`PUT`) | `401` | `403` | `403` | `200` | فقط `admin` همراه با ممیزی تغییرات |

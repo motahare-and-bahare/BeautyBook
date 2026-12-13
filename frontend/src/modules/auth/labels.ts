@@ -18,6 +18,14 @@ const STATUS_LABELS: Readonly<Record<string, string>> = {
   suspended: 'تعلیق‌شده',
 }
 
+const BOOKING_STATUS_LABELS: Readonly<Record<string, string>> = {
+  confirmed: 'تأییدشده',
+  completed: 'تکمیل‌شده',
+  cancelled_by_customer: 'لغوشده توسط مشتری',
+  cancelled_by_owner: 'لغوشده توسط سالن',
+  no_show: 'عدم حضور',
+}
+
 /**
  * Persian text for a backend field error. Backend messages are English, so a known field is
  * always rendered with its own Persian message instead of leaking the original string.
@@ -27,6 +35,7 @@ const FIELD_ERROR_LABELS: Readonly<Record<string, string>> = {
   email: 'ایمیل معتبر وارد کنید.',
   password: 'رمز عبور باید بین ۱۲ تا ۱۲۸ کاراکتر باشد.',
   confirm_password: 'رمزهای عبور یکسان نیستند.',
+  phone: 'شماره تماس معتبر وارد کنید.',
 }
 
 export function roleLabel(role: string): string {
@@ -35,6 +44,10 @@ export function roleLabel(role: string): string {
 
 export function statusLabel(status: string): string {
   return STATUS_LABELS[status] ?? status
+}
+
+export function bookingStatusLabel(status: string): string {
+  return BOOKING_STATUS_LABELS[status] ?? status
 }
 
 export function roleLabels(roles: readonly string[]): string {

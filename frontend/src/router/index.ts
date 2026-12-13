@@ -7,6 +7,8 @@ import LoginPage from '@/modules/auth/pages/LoginPage.vue'
 import RegisterCustomerPage from '@/modules/auth/pages/RegisterCustomerPage.vue'
 
 const ADMIN_ONLY = { requiresAuth: true, roles: ['admin'] }
+const OWNER_ONLY = { requiresAuth: true, roles: ['salon_owner'] }
+const AUTHENTICATED = { requiresAuth: true }
 
 const DEFAULT_TITLE = 'بیوتی‌بوک | رزرو آنلاین سالن زیبایی'
 
@@ -18,6 +20,47 @@ const routes = [
     name: 'register',
     component: RegisterCustomerPage,
     meta: { title: 'ورود به بیوتی‌بوک' },
+  },
+  {
+    path: '/bookings',
+    name: 'customer-bookings',
+    component: () => import('@/modules/customer-dashboard/pages/CustomerBookingsPage.vue'),
+    meta: { ...AUTHENTICATED, title: 'نوبت‌های من | بیوتی‌بوک' },
+  },
+  {
+    path: '/account/profile',
+    name: 'account-profile',
+    component: () => import('@/modules/customer-dashboard/pages/CustomerProfilePage.vue'),
+    meta: { ...AUTHENTICATED, title: 'پروفایل من | بیوتی‌بوک' },
+  },
+  {
+    path: '/owner',
+    redirect: { name: 'owner-bookings' },
+    meta: { ...OWNER_ONLY },
+  },
+  {
+    path: '/owner/bookings',
+    name: 'owner-bookings',
+    component: () => import('@/modules/owner-dashboard/pages/OwnerBookingsPage.vue'),
+    meta: { ...OWNER_ONLY, title: 'مدیریت نوبت‌های سالن | بیوتی‌بوک' },
+  },
+  {
+    path: '/owner/salon',
+    name: 'owner-salon',
+    component: () => import('@/modules/owner-dashboard/pages/OwnerSalonPage.vue'),
+    meta: { ...OWNER_ONLY, title: 'پروفایل سالن | بیوتی‌بوک' },
+  },
+  {
+    path: '/owner/services',
+    name: 'owner-services',
+    component: () => import('@/modules/owner-dashboard/pages/OwnerServicesPage.vue'),
+    meta: { ...OWNER_ONLY, title: 'خدمات و تعرفه‌ها | بیوتی‌بوک' },
+  },
+  {
+    path: '/owner/availability',
+    name: 'owner-availability',
+    component: () => import('@/modules/owner-dashboard/pages/OwnerAvailabilityPage.vue'),
+    meta: { ...OWNER_ONLY, title: 'ساعات کاری و مرخصی | بیوتی‌بوک' },
   },
   {
     path: '/admin',

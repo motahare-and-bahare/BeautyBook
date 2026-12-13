@@ -1,5 +1,15 @@
 <script setup lang="ts">
-import { RouterLink } from 'vue-router'
+import { computed } from 'vue'
+import { RouterLink, useRoute } from 'vue-router'
+
+import { roleLabel } from '@/modules/auth/labels'
+
+const route = useRoute()
+
+const requiredRoleText = computed(() => {
+  const required = typeof route.query.required === 'string' ? route.query.required : ''
+  return required ? `کاربران با نقش ${roleLabel(required)}` : 'کاربران دارای نقش مجاز'
+})
 </script>
 
 <template>
@@ -8,7 +18,7 @@ import { RouterLink } from 'vue-router'
       <p class="code">۴۰۳</p>
       <h1>دسترسی به این صفحه مجاز نیست</h1>
       <p class="text">
-        این صفحه فقط برای کاربران با نقش مدیر در دسترس است. اگر فکر می‌کنید اشتباهی رخ داده، با
+        این صفحه فقط برای {{ requiredRoleText }} در دسترس است. اگر فکر می‌کنید اشتباهی رخ داده، با
         پشتیبانی تماس بگیرید.
       </p>
       <RouterLink class="link" data-testid="forbidden-back" to="/login">بازگشت به صفحهٔ ورود</RouterLink>

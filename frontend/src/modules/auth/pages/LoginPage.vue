@@ -111,14 +111,32 @@ function applyError(error: unknown): void {
   formError.value = loginMessage(error)
 }
 
+function canAccessRedirect(signedIn: AuthUser, path: string): boolean {
+  if (path.startsWith('/admin')) {
+    return signedIn.roles.includes('admin')
+  }
+  if (path.startsWith('/owner')) {
+    return signedIn.roles.includes('salon_owner')
+  }
+  return true
+}
+
 async function routeSignedInUser(signedIn: AuthUser): Promise<boolean> {
   const redirectTarget = safeRedirect(route.query.redirect, '')
-  if (signedIn.roles.includes('admin')) {
-    await router.push(redirectTarget || { name: 'admin-dashboard' })
+  if (redirectTarget && canAccessRedirect(signedIn, redirectTarget)) {
+    await router.push(redirectTarget)
     return true
   }
-  if (redirectTarget && !redirectTarget.startsWith('/admin')) {
-    await router.push(redirectTarget)
+  if (signedIn.roles.includes('admin')) {
+    await router.push({ name: 'admin-dashboard' })
+    return true
+  }
+  if (signedIn.roles.includes('salon_owner')) {
+    await router.push({ name: 'owner-bookings' })
+    return true
+  }
+  if (signedIn.roles.includes('customer')) {
+    await router.push({ name: 'customer-bookings' })
     return true
   }
   return false
@@ -246,7 +264,7 @@ onMounted(async () => {
             </div>
           </dl>
 
-          <p class="success-note">داشبورد حساب در مرحلهٔ بعدی فرانت‌اند اضافه می‌شود.</p>
+          <p class="success-note">نشست شما فعال است و می‌توانید به حساب خود ادامه دهید.</p>
           <button
             class="logout-btn"
             type="button"

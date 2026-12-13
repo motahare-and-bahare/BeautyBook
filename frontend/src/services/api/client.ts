@@ -138,12 +138,16 @@ type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
 interface RequestOptions {
   method?: HttpMethod
   body?: unknown
+  headers?: Record<string, string>
 }
 
 async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
   const method = options.method ?? 'GET'
   const isMutation = method !== 'GET'
-  const headers: Record<string, string> = { Accept: 'application/json' }
+  const headers: Record<string, string> = {
+    Accept: 'application/json',
+    ...(options.headers ?? {}),
+  }
 
   if (options.body !== undefined) {
     headers['Content-Type'] = 'application/json'
@@ -200,7 +204,16 @@ export const api = {
   get<T>(path: string): Promise<T> {
     return request<T>(path)
   },
-  post<T>(path: string, body: unknown): Promise<T> {
-    return request<T>(path, { method: 'POST', body })
+  post<T>(path: string, body: unknown, headers?: Record<string, string>): Promise<T> {
+    return request<T>(path, { method: 'POST', body, headers })
+  },
+  put<T>(path: string, body: unknown, headers?: Record<string, string>): Promise<T> {
+    return request<T>(path, { method: 'PUT', body, headers })
+  },
+  patch<T>(path: string, body: unknown, headers?: Record<string, string>): Promise<T> {
+    return request<T>(path, { method: 'PATCH', body, headers })
+  },
+  delete<T = void>(path: string, headers?: Record<string, string>): Promise<T> {
+    return request<T>(path, { method: 'DELETE', headers })
   },
 }
