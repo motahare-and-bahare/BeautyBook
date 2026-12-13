@@ -179,12 +179,12 @@ onMounted(async () => {
   }
   try {
     await auth.ensureLoaded()
-    if (auth.user) {
-      if (await routeSignedInUser(auth.user)) {
-        return
-      }
-      user.value = auth.user
-    }
+   if (auth.user) {
+  if (route.query.stay !== '1' && (await routeSignedInUser(auth.user))) {
+    return
+  }
+  user.value = auth.user
+}
   } finally {
     pageLoading.value = false
   }

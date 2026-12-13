@@ -14,7 +14,7 @@ const displayName = computed(() => auth.user?.full_name ?? 'مدیر')
 <template>
   <div class="admin-shell">
     <aside class="admin-aside">
-      <RouterLink class="admin-brand" to="/">BeautyBook</RouterLink>
+     <RouterLink class="back-link" :to="{ name: 'login', query: { stay: '1' } }">
       <p class="admin-brand-note">پنل مدیریت</p>
 
       <AdminSidebar :roles="auth.user?.roles ?? []" />
