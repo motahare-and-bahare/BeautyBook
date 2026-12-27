@@ -111,14 +111,32 @@ function applyError(error: unknown): void {
   formError.value = loginMessage(error)
 }
 
+function canAccessRedirect(signedIn: AuthUser, path: string): boolean {
+  if (path.startsWith('/admin')) {
+    return signedIn.roles.includes('admin')
+  }
+  if (path.startsWith('/owner')) {
+    return signedIn.roles.includes('salon_owner')
+  }
+  return true
+}
+
 async function routeSignedInUser(signedIn: AuthUser): Promise<boolean> {
   const redirectTarget = safeRedirect(route.query.redirect, '')
-  if (signedIn.roles.includes('admin')) {
-    await router.push(redirectTarget || { name: 'admin-dashboard' })
+  if (redirectTarget && canAccessRedirect(signedIn, redirectTarget)) {
+    await router.push(redirectTarget)
     return true
   }
-  if (redirectTarget && !redirectTarget.startsWith('/admin')) {
-    await router.push(redirectTarget)
+  if (signedIn.roles.includes('admin')) {
+    await router.push({ name: 'admin-dashboard' })
+    return true
+  }
+  if (signedIn.roles.includes('salon_owner')) {
+    await router.push({ name: 'owner-bookings' })
+    return true
+  }
+  if (signedIn.roles.includes('customer')) {
+    await router.push({ name: 'customer-bookings' })
     return true
   }
   return false
@@ -159,15 +177,23 @@ async function submit(): Promise<void> {
 async function signOut(): Promise<void> {
   if (signingOut.value) return
   signingOut.value = true
+  formError.value = ''
   try {
     if (auth) {
       await auth.logout()
     } else if (typeof authApi.logout === 'function') {
       await authApi.logout()
     }
-  } finally {
+    // Only clear local state after the server confirms the revocation. On a network failure the
+    // user stays signed in and can try again.
     user.value = null
     form.password = ''
+  } catch (error) {
+    formError.value =
+      error instanceof ApiError && error.code === 'NETWORK_ERROR'
+        ? 'ارتباط با سرور برقرار نشد. اتصال خود را بررسی کنید و دوباره تلاش کنید.'
+        : 'خروج از حساب ناموفق بود. لطفاً دوباره تلاش کنید.'
+  } finally {
     signingOut.value = false
   }
 }
@@ -179,12 +205,12 @@ onMounted(async () => {
   }
   try {
     await auth.ensureLoaded()
-   if (auth.user) {
-  if (route.query.stay !== '1' && (await routeSignedInUser(auth.user))) {
-    return
-  }
-  user.value = auth.user
-}
+    if (auth.user) {
+      if (await routeSignedInUser(auth.user)) {
+        return
+      }
+      user.value = auth.user
+    }
   } finally {
     pageLoading.value = false
   }
@@ -245,6 +271,8 @@ onMounted(async () => {
               <dd>{{ statusLabel(user.status) }}</dd>
             </div>
           </dl>
+
+          <p v-if="formError" class="form-alert" role="alert">{{ formError }}</p>
 
           <p class="success-note">داشبورد حساب در مرحلهٔ بعدی فرانت‌اند اضافه می‌شود.</p>
           <button
@@ -659,6 +687,11 @@ onMounted(async () => {
   line-height: 1.85;
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
+}
+
+.success .form-alert {
+  margin-top: 0;
+  text-align: start;
 }
 
 .alert-icon {

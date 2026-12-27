@@ -214,9 +214,9 @@ async function signOut(): Promise<void> {
         </div>
       </dl>
 
-      <p class="success-note">داشبورد حساب در مرحلهٔ بعدی فرانت‌اند اضافه می‌شود.</p>
+      <p class="success-note">حساب شما فعال است و می‌توانید نوبت‌های خود را مدیریت کنید.</p>
       <div class="success-actions">
-        <RouterLink class="button-secondary" to="/login">بازگشت به ورود</RouterLink>
+        <RouterLink class="button-secondary" to="/bookings">ورود به پنل مشتری</RouterLink>
         <button
           class="button-ghost"
           type="button"

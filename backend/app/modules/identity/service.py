@@ -9,7 +9,8 @@ injectable for deterministic tests.
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
+import uuid
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from functools import lru_cache
@@ -456,3 +457,39 @@ def login(
         raw_session_token=raw_token,
         roles=roles,
     )
+
+
+@dataclass(frozen=True, slots=True)
+class UserProfile:
+    id: uuid.UUID
+    full_name: str
+    phone: str | None
+
+
+def list_user_profiles(
+    session: Session,
+    user_ids: Sequence[uuid.UUID],
+) -> dict[uuid.UUID, UserProfile]:
+    """Public read used by other modules instead of importing the ``User`` model."""
+
+    unique_ids = list(dict.fromkeys(user_ids))
+    users = repository.list_users_by_id(session, unique_ids)
+    return {
+        user.id: UserProfile(id=user.id, full_name=user.full_name, phone=user.phone)
+        for user in users
+    }
+
+
+def update_profile(
+    session: Session,
+    user: User,
+    *,
+    changes: dict[str, str | None],
+) -> User:
+    """Apply already-validated profile changes and commit atomically."""
+
+    for field, value in changes.items():
+        setattr(user, field, value)
+    session.commit()
+    session.refresh(user)
+    return user

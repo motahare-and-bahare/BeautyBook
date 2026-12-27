@@ -7,6 +7,7 @@ These functions flush so the caller can compose an atomic transaction but never 
 from __future__ import annotations
 
 import uuid
+from collections.abc import Sequence
 from datetime import datetime
 
 from sqlalchemy import select
@@ -73,6 +74,12 @@ def create_session(
 
 def get_session_by_token_hash(session: Session, token_hash: str) -> AuthSession | None:
     return session.scalar(select(AuthSession).where(AuthSession.token_hash == token_hash))
+
+
+def list_users_by_id(session: Session, user_ids: Sequence[uuid.UUID]) -> list[User]:
+    if not user_ids:
+        return []
+    return list(session.scalars(select(User).where(User.id.in_(user_ids))))
 
 
 def get_user_by_id(session: Session, user_id: uuid.UUID) -> User | None:

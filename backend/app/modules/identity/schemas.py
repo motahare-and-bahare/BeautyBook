@@ -7,6 +7,7 @@ Validation delegates to ``domain.py`` so the HTTP layer and the database use the
 
 from __future__ import annotations
 
+import re
 import uuid
 from datetime import datetime
 
@@ -17,6 +18,8 @@ from app.modules.identity.domain import (
     normalize_full_name,
     validate_password,
 )
+
+_PHONE_PATTERN = re.compile(r"^[0-9+\-\s]{7,20}$")
 
 
 class RegisterCustomerRequest(BaseModel):
@@ -40,6 +43,34 @@ class RegisterCustomerRequest(BaseModel):
     @classmethod
     def _validate_password(cls, value: str) -> str:
         return validate_password(value)
+
+
+class UpdateProfileRequest(BaseModel):
+    """Only ``full_name`` and ``phone`` may be changed by the account owner."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    full_name: str | None = None
+    phone: str | None = None
+
+    @field_validator("full_name")
+    @classmethod
+    def _validate_full_name(cls, value: str | None) -> str:
+        if value is None:
+            raise ValueError("Enter a name of 2-100 characters without control characters.")
+        return normalize_full_name(value)
+
+    @field_validator("phone")
+    @classmethod
+    def _validate_phone(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        if value == "":
+            return None
+        cleaned = value.strip()
+        if not _PHONE_PATTERN.fullmatch(cleaned):
+            raise ValueError("Enter a valid phone number.")
+        return cleaned
 
 
 class LoginRequest(BaseModel):

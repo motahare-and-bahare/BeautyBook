@@ -33,6 +33,8 @@ function createTestRouter(): Router {
       { path: '/', redirect: { name: 'login' } },
       { path: '/login', name: 'login', component: Page },
       { path: '/register', name: 'register', component: Page },
+      { path: '/bookings', name: 'customer-bookings', component: Page },
+      { path: '/owner/bookings', name: 'owner-bookings', component: Page },
       { path: '/admin', name: 'admin-dashboard', component: Page },
     ],
   })
@@ -54,9 +56,10 @@ beforeEach(() => {
 })
 
 describe('login page', () => {
-  it('sends normalized credentials to the login API and shows the user in Persian', async () => {
+  it('sends normalized credentials to the login API and routes a customer to bookings', async () => {
     loginMock.mockResolvedValue(USER)
-    const wrapper = mountPage()
+    const router = createTestRouter()
+    const wrapper = mountPage(router)
 
     await wrapper.get('#email').setValue('  Sara@Example.COM ')
     await wrapper.get('#password').setValue(PASSWORD)
@@ -66,11 +69,7 @@ describe('login page', () => {
       email: 'sara@example.com',
       password: PASSWORD,
     })
-    expect(wrapper.text()).toContain('خوش آمدید، Sara')
-    expect(wrapper.text()).toContain('sara@example.com')
-    // Roles and status are shown through Persian labels, never as raw enum values.
-    expect(wrapper.text()).toContain('مشتری')
-    expect(wrapper.text()).toContain('فعال')
+    expect(router.currentRoute.value.name).toBe('customer-bookings')
     expect(wrapper.text()).not.toContain('customer')
     expect(wrapper.text()).not.toContain('active')
   })
@@ -89,17 +88,16 @@ describe('login page', () => {
     expect(wrapper.text()).not.toContain('نقش‌ها')
   })
 
-  it('keeps the confirmation panel for roles that have no dashboard yet', async () => {
-    loginMock.mockResolvedValue(USER)
+  it('routes a salon owner to the owner bookings dashboard after login', async () => {
+    loginMock.mockResolvedValue({ ...USER, roles: ['salon_owner', 'customer'] })
     const router = createTestRouter()
     const wrapper = mountPage(router)
 
-    await wrapper.get('#email').setValue('sara@example.com')
+    await wrapper.get('#email').setValue('owner@example.com')
     await wrapper.get('#password').setValue(PASSWORD)
     await submit(wrapper)
 
-    expect(router.currentRoute.value.name).not.toBe('admin-dashboard')
-    expect(wrapper.text()).toContain('خوش آمدید، Sara')
+    expect(router.currentRoute.value.name).toBe('owner-bookings')
   })
 
   it('renders Persian labels and keeps Latin input content left to right', () => {

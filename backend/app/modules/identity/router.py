@@ -26,7 +26,12 @@ from app.modules.identity.dependencies import (
 )
 from app.modules.identity.domain import DomainValidationError, UserStatus
 from app.modules.identity.models import User
-from app.modules.identity.schemas import LoginRequest, RegisterCustomerRequest, UserResponse
+from app.modules.identity.schemas import (
+    LoginRequest,
+    RegisterCustomerRequest,
+    UpdateProfileRequest,
+    UserResponse,
+)
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -187,6 +192,38 @@ def logout(request: Request, response: Response, session: DatabaseSession) -> No
 
     clear_session_cookie(response)
     set_csrf_cookie(response, generate_csrf_token())
+
+
+account_router = APIRouter(prefix="/account", tags=["account"])
+
+
+@account_router.patch(
+    "/profile",
+    response_model=UserResponse,
+    dependencies=[Depends(require_csrf)],
+)
+def update_account_profile(
+    payload: UpdateProfileRequest,
+    current_user: CurrentUserDep,
+    session: DatabaseSession,
+) -> UserResponse:
+    """Update only the caller's own name and phone; all other user fields are rejected."""
+
+    changes: dict[str, str | None] = {}
+    if "full_name" in payload.model_fields_set:
+        if payload.full_name is None:
+            raise AppError(
+                VALIDATION_ERROR_CODE,
+                "The request contains invalid values.",
+                422,
+                {"full_name": "Enter a name of 2-100 characters without control characters."},
+            )
+        changes["full_name"] = payload.full_name
+    if "phone" in payload.model_fields_set:
+        changes["phone"] = payload.phone
+
+    user = service.update_profile(session, current_user.user, changes=changes)
+    return _user_response(user, current_user.roles)
 
 
 def _start_session(response: Response, raw_session_token: str) -> None:

@@ -10,7 +10,7 @@ import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
 
 import { authApi, type AuthUser } from '@/services/api/auth'
-import { clearCsrfToken } from '@/services/api/client'
+import { ApiError, clearCsrfToken } from '@/services/api/client'
 
 export const useAuthStore = defineStore('auth', () => {
   const user = ref<AuthUser | null>(null)
@@ -63,15 +63,25 @@ export const useAuthStore = defineStore('auth', () => {
     loaded.value = true
   }
 
+  /**
+   * Revoke the session on the server, then clear local state.
+   *
+   * If the request fails the error is re-thrown and the user stays signed in, so a transient
+   * network problem never pretends the session is gone. A 401 means the session is already
+   * expired or revoked, so local state is cleared safely in that case.
+   */
   async function logout(): Promise<void> {
     try {
       await authApi.logout()
-    } finally {
-      clearCsrfToken()
-      user.value = null
-      loaded.value = false
-      pending = null
+    } catch (error) {
+      if (!(error instanceof ApiError) || error.status !== 401) {
+        throw error
+      }
     }
+    clearCsrfToken()
+    user.value = null
+    loaded.value = true
+    pending = null
   }
 
   return {
