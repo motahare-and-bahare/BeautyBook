@@ -141,6 +141,15 @@ describe('auth entry page', () => {
     expect(router.currentRoute.value.path).toBe('/admin')
   })
 
+  it('forces an administrator to /admin even when a customer redirect is present', async () => {
+    loginMock.mockResolvedValue({ ...ADMIN, roles: ['admin', 'customer'] })
+    const { wrapper, router } = await mountAt('/auth?redirect=/account')
+
+    await signIn(wrapper)
+
+    expect(router.currentRoute.value.path).toBe('/admin')
+  })
+
   it('keeps a customer on the entry page when no redirect is given', async () => {
     loginMock.mockResolvedValue(CUSTOMER)
     const { wrapper, router } = await mountAt('/auth')

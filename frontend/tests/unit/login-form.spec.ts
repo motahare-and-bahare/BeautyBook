@@ -88,6 +88,48 @@ describe('login page', () => {
     expect(wrapper.text()).not.toContain('نقش‌ها')
   })
 
+  it('forces an admin with both roles to /admin even when a customer redirect is present', async () => {
+    loginMock.mockResolvedValue({ ...USER, roles: ['admin', 'customer'] })
+    const router = createTestRouter()
+    await router.push('/login?redirect=/bookings')
+    await router.isReady()
+    const wrapper = mountPage(router)
+
+    await wrapper.get('#email').setValue('motahareborna@gmail.com')
+    await wrapper.get('#password').setValue(PASSWORD)
+    await submit(wrapper)
+
+    expect(router.currentRoute.value.name).toBe('admin-dashboard')
+  })
+
+  it('still honors a safe customer redirect for a customer', async () => {
+    loginMock.mockResolvedValue(USER)
+    const router = createTestRouter()
+    await router.push('/login?redirect=/bookings')
+    await router.isReady()
+    const wrapper = mountPage(router)
+
+    await wrapper.get('#email').setValue('sara@example.com')
+    await wrapper.get('#password').setValue(PASSWORD)
+    await submit(wrapper)
+
+    expect(router.currentRoute.value.name).toBe('customer-bookings')
+  })
+
+  it('still honors a safe owner redirect for a salon owner', async () => {
+    loginMock.mockResolvedValue({ ...USER, roles: ['salon_owner', 'customer'] })
+    const router = createTestRouter()
+    await router.push('/login?redirect=/owner/bookings')
+    await router.isReady()
+    const wrapper = mountPage(router)
+
+    await wrapper.get('#email').setValue('owner@example.com')
+    await wrapper.get('#password').setValue(PASSWORD)
+    await submit(wrapper)
+
+    expect(router.currentRoute.value.name).toBe('owner-bookings')
+  })
+
   it('routes a salon owner to the owner bookings dashboard after login', async () => {
     loginMock.mockResolvedValue({ ...USER, roles: ['salon_owner', 'customer'] })
     const router = createTestRouter()

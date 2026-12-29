@@ -122,13 +122,14 @@ function canAccessRedirect(signedIn: AuthUser, path: string): boolean {
 }
 
 async function routeSignedInUser(signedIn: AuthUser): Promise<boolean> {
+  // Administrators always land on their panel, even when a customer-focused redirect is present.
+  if (signedIn.roles.includes('admin')) {
+    await router.push({ name: 'admin-dashboard' })
+    return true
+  }
   const redirectTarget = safeRedirect(route.query.redirect, '')
   if (redirectTarget && canAccessRedirect(signedIn, redirectTarget)) {
     await router.push(redirectTarget)
-    return true
-  }
-  if (signedIn.roles.includes('admin')) {
-    await router.push({ name: 'admin-dashboard' })
     return true
   }
   if (signedIn.roles.includes('salon_owner')) {

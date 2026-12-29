@@ -203,7 +203,9 @@ See ADR-0010.
 5. If the account is `active`, the backend creates a new session and returns `200` with a safe user
    summary and the session cookie.
 6. The frontend loads the user into Pinia and redirects to the intended protected page or the
-   default page for that user.
+   default page for that user. An account holding the `admin` role always lands on `/admin`,
+   even when a customer- or owner-facing `redirect` query is present; customer and salon owner
+   redirects are unchanged.
 
 **Failure paths:**
 
@@ -240,7 +242,8 @@ See ADR-0010.
 3. A route may declare `meta.roles`. The frontend guard checks roles for user experience.
 4. The backend independently checks the session and roles. A customer calling an administrator
    endpoint receives `403` even if the UI is bypassed.
-5. `redirect` is honored only when it is a local path starting with `/` and not `//`.
+5. `redirect` is honored only when it is a local path starting with `/` and not `//`; admins
+   always land on `/admin` after login instead of a customer- or owner-facing redirect.
 
 ### 3.8 Administrator provisioning
 

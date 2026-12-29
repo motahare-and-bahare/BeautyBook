@@ -54,9 +54,13 @@ watchEffect(() => {
 })
 
 function handleAuthenticated(user: AuthUser): void {
-  const fallback = user.roles.includes('admin') ? '/admin' : ''
-  const target = safeRedirect(firstValue(route.query.redirect), fallback)
+  // Administrators always land on their panel, even when a customer-focused redirect is present.
+  if (user.roles.includes('admin')) {
+    void router.push('/admin')
+    return
+  }
 
+  const target = safeRedirect(firstValue(route.query.redirect), '')
   if (target) {
     void router.push(target)
   }
